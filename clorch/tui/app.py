@@ -1123,6 +1123,39 @@ class OrchestratorApp(App):
         _sp.run(["open", f"vscode://anthropic.claude-code/open?session={agent.session_id}"],
                 capture_output=True)
 
+    def _adopt_agent(self, agent, confirmed: bool = False) -> None:
+        """Move a session from Warp/VS Code into the workspace: stop the original, resume in tmux."""
+        import os
+        import signal
+        import time
+        from clorch.features import spawn_window
+
+        name = agent.project_name or agent.session_id[:12]
+        if agent.status == AgentStatus.WORKING and not confirmed:
+            def on_result(v: str | None) -> None:
+                if (v or "").strip().lower() == "y":
+                    self._adopt_agent(agent, confirmed=True)
+            self.push_screen(PromptScreen(
+                f"{name} is working. Interrupt and move it? type y", "y"), on_result)
+            return
+        if agent.pid:
+            try:
+                os.kill(agent.pid, signal.SIGTERM)
+                for _ in range(20):  # wait up to 3s for it to exit
+                    time.sleep(0.15)
+                    try:
+                        os.kill(agent.pid, 0)
+                    except OSError:
+                        break
+            except OSError:
+                pass
+        pane = spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
+        if pane:
+            self._pending_stage.add(pane)
+            self.notify(f"{name}: resumed in the workspace \u2014 it will appear on the stage")
+        else:
+            self.notify(f"Could not start {name} in the workspace", severity="error")
+
     def _open_in_vscode(self) -> None:
         import subprocess as _sp
         agent = self.query_one("#session-list", SessionList).get_selected_agent()
@@ -1291,30 +1324,36 @@ class OrchestratorApp(App):
 
         name = agent.project_name or agent.session_id[:12]
 
-        # Agents running in the Canopy workspace: show them on the stage, no tab juggling.
-        from clorch.features import WORKSPACE, find_pane_id, pane_session, stage_pane
+        # Any agent living in a tmux pane (any session): put it on the stage.
+        from clorch.features import find_pane_id, stage_pane, workspace_exists
         pane = find_pane_id(agent)
-        if pane and pane_session(pane) == WORKSPACE:
+        if pane:
             if stage_pane(pane):
                 self.notify(f"{name} \u2192 stage (click the right pane to type)")
             else:
                 self.notify("Run the dashboard via `canopy` to use the stage", severity="warning")
             return
 
-        # Claude Code VS Code *extension* sessions: focus that project's VS Code window,
-        # then open this exact session in it via the extension's link handler.
-        if self._is_vscode_extension_agent(agent):
+        import os as _os
+        # Optional legacy behaviours (off by default)
+        if _os.environ.get("CANOPY_VSCODE_JUMP") and self._is_vscode_extension_agent(agent):
             self._open_vscode_session(agent)
             self.notify(f"{name}: opened in VS Code")
             return
-
-        # Not in the workspace and not VS Code: no tab juggling unless asked for.
-        import os as _os
-        if (not _os.environ.get("CANOPY_TAB_JUMP")
-                and (agent.term_program or "").lower() != "vscode"):
-            self.notify(f"{name} isn't in the Canopy workspace \u2014 press Z to move it there "
-                        "(restarts it with --resume)", severity="warning", timeout=8)
+        if _os.environ.get("CANOPY_TAB_JUMP") and (agent.term_program or "") == "WarpTerminal":
+            if self._focus_warp_agent(agent, name):
+                self.notify(f"Jumped to {name}")
+            else:
+                self.notify(f"No Warp tab found for {name}", severity="warning")
             return
+
+        # Everything else (Warp tab, VS Code panel/terminal): adopt it into the workspace.
+        if not workspace_exists():
+            self.notify("Start the dashboard with `canopy` so sessions can open on the stage",
+                        severity="warning", timeout=8)
+            return
+        self._adopt_agent(agent)
+        return
 
         # VS Code integrated-terminal agents can't be driven by tty/tmux, so
         # open a new Warp tab that resumes the exact same session instead.

@@ -22,7 +22,6 @@ Canopy is a terminal UI that shows every running [Claude Code](https://docs.clau
 | **Pings** | macOS notification when an agent *finishes* a long task or *needs you* (permission/answer). |
 | **One-place workspace** | `canopy` opens a tmux workspace: the dashboard on the left and a **stage** on the right. Press `→` on any agent and it appears on the stage instantly (tmux `swap-pane`), with no tab or window juggling. |
 | **Spawn** | `T` starts a new session and `B` a git worktree + session, as new windows of the workspace (auto-shown on the stage). Outside the workspace they fall back to new Warp tabs. |
-| **VS Code extension agents** | `→` focuses that project's VS Code window and opens the exact session there via the extension's `vscode://anthropic.claude-code/open?session=<id>` link. |
 | **Warp + VS Code agents** | Jump to Warp agents by tab, resume VS Code agents in a Warp tab, approve/deny and message agents in Warp (via keystrokes) or tmux (via `send-keys`). |
 | **Message agents** | `M` types a prompt into the selected agent without switching to it. |
 | **Live preview** | The detail panel shows the last lines of a tmux agent's terminal. |
@@ -125,7 +124,7 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
 ```
 
 - `→` swaps the selected agent's pane onto the stage. Click the right pane (mouse is on) to type to it.
-- `T` / `B` / `Z` start sessions as new windows of this workspace. Closing the VS Code copy and resuming the same session here is how you move a session in.
+- `T` / `B` / `Z` start sessions as new windows of this workspace. Pressing `→` on a Warp or VS Code session moves it in automatically (see Limitations).
 - Quit the dashboard and run `canopy` again to get it back; agents keep running.
 - Set `CANOPY_NO_TMUX=1` to run the plain dashboard, `CANOPY_SESSION=name` to rename the session.
 - Panes are found by their terminal (tty), so everything keeps working after panes are swapped around.
@@ -138,8 +137,7 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
 
 ## Limitations
 
-- Agents that aren't in the workspace (plain Warp tabs) are not tab-juggled by default: `→` tells you to press `Z` to move them in. Set `CANOPY_TAB_JUMP=1` to re-enable the heuristic tab search.
-- VS Code extension agents have no terminal, so `M`, `C` and approvals can't reach them; use the VS Code panel for those.
+- `→` on an agent that isn't in tmux (a Warp tab, a VS Code panel or terminal) **moves it into the workspace**: the original process is stopped and the same session is resumed in a tmux window and shown on the stage. If the agent is mid-task you are asked to confirm. Optional legacy behaviours: `CANOPY_VSCODE_JUMP=1` (focus the VS Code window and open the session there) and `CANOPY_TAB_JUMP=1` (heuristic Warp tab search).
 
 - Warp has no public tab API: the tab lookup is heuristic and only searches the first 9 tabs.
 - Plan-limit data only appears after the status-line wrapper has run once; the forecast needs a few samples.
