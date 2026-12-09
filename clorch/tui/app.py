@@ -979,7 +979,8 @@ class OrchestratorApp(App):
             pane = spawn_window(cwd, command)
             if pane:
                 self._spawned_ws = True
-                self._pending_stage.add(pane)
+                from clorch.features import stage_pane
+                stage_pane(pane)
                 self._warp_paste_hint = False
                 return True
         res = warp_run(cwd, command)
@@ -1151,7 +1152,8 @@ class OrchestratorApp(App):
             self.push_screen(PromptScreen(
                 f"{name} is working. Interrupt and move it? type y", "y"), on_result)
             return
-        if agent.pid:
+        from clorch.features import find_pane_id as _fp
+        if agent.pid and not _fp(agent):  # only stop the original if no workspace copy exists
             try:
                 os.kill(agent.pid, signal.SIGTERM)
                 for _ in range(20):  # wait up to 3s for it to exit
@@ -1162,11 +1164,12 @@ class OrchestratorApp(App):
                         break
             except OSError:
                 pass
-        pane = spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
+        from clorch.features import find_pane_id, stage_pane
+        existing = find_pane_id(agent)  # never start a second copy of the same session
+        pane = existing or spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
         if pane:
-            if stage:
-                self._pending_stage.add(pane)
-            self.notify(f"{name}: resumed in the workspace" + (" \u2014 it will appear on the stage" if stage else ""))
+            shown = stage and stage_pane(pane)
+            self.notify(f"{name}: " + ("on the stage" if shown else "resumed in the workspace"))
         else:
             self.notify(f"Could not start {name} in the workspace", severity="error")
 
@@ -1384,6 +1387,7 @@ class OrchestratorApp(App):
             return
 
         # Everything else (Warp tab, VS Code panel/terminal): adopt it into the workspace.
+        # (find_pane_id above already catches a previously adopted copy.)
         if not workspace_exists():
             self.notify("Start the dashboard with `canopy` so sessions can open on the stage",
                         severity="warning", timeout=8)

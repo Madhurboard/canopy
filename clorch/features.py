@@ -173,11 +173,21 @@ def _panes() -> list[dict]:
 
 
 def find_pane_id(agent) -> str:
-    """tmux pane id (%N) of the pane running this agent's process ('' if none).
+    """tmux pane id (%N) running this agent ('' if none).
 
-    Resolved through the process's tty, so it stays correct after panes are swapped.
+    First looks for a pane started with ``claude --resume <session_id>`` (workspace
+    windows), then falls back to matching the process's tty. Both survive pane swaps.
     """
-    if not agent.pid or not shutil.which("tmux"):
+    if not shutil.which("tmux"):
+        return ""
+    sid = getattr(agent, "session_id", "")
+    if sid:
+        r = _tm("list-panes", "-a", "-F", "#{pane_id}\t#{pane_start_command}")
+        for ln in r.stdout.splitlines():
+            pid, _, cmd = ln.partition("\t")
+            if sid in cmd:
+                return pid
+    if not agent.pid:
         return ""
     try:
         r = subprocess.run(["ps", "-p", str(agent.pid), "-o", "tty="],
