@@ -164,11 +164,24 @@ def who_lines() -> list[str]:
     return out or ["(no agents running)"]
 
 
-def init_dir(directory: str) -> list[str]:
+GLOBAL_FILES = (
+    Path.home() / ".claude" / "CLAUDE.md",                 # Claude Code, every project
+    Path.home() / ".copilot" / "copilot-instructions.md",  # Copilot CLI, every project
+    Path.home() / ".gemini" / "GEMINI.md",                 # Antigravity, every project
+)
+
+
+def init_global() -> list[str]:
+    """Put the instructions in each agent's user-level file so they apply everywhere."""
+    return init_dir(files=GLOBAL_FILES)
+
+
+def init_dir(directory: str = ".", files=None) -> list[str]:
     """Add the collaboration instructions to CLAUDE.md, AGENTS.md and GEMINI.md in *directory*."""
     done = []
-    for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
-        p = Path(directory) / name
+    paths = files or [Path(directory) / n for n in ("CLAUDE.md", "AGENTS.md", "GEMINI.md")]
+    for p in paths:
+        p.parent.mkdir(parents=True, exist_ok=True)
         cur = p.read_text() if p.exists() else ""
         if BLOCK_START in cur:
             i, j = cur.index(BLOCK_START), cur.index(BLOCK_END) + len(BLOCK_END)

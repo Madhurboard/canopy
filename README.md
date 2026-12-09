@@ -200,7 +200,8 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
 Claude, Copilot and Antigravity can share a directory and message each other through Canopy. Each agent just runs a shell command:
 
 ```bash
-canopy collab .                 # once per project: teaches the agents (CLAUDE.md / AGENTS.md / GEMINI.md)
+canopy collab --global          # once: every agent remembers this in every project (~/.claude, ~/.copilot, ~/.gemini)
+canopy collab .                 # or per project only (CLAUDE.md / AGENTS.md / GEMINI.md)
 canopy who                      # an agent lists who else is running
 canopy send copilot "please write tests for api/users.py"
 canopy send 1a7703a2 "done, see api/users.py"      # by session id (the message tells the receiver how to reply)

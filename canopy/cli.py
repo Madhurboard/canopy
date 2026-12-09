@@ -222,11 +222,12 @@ def _cmd_send(args: argparse.Namespace) -> None:
 
 
 def _cmd_collab(args: argparse.Namespace) -> None:
-    from canopy.collab import init_dir
+    from canopy.collab import init_dir, init_global
 
-    for path in init_dir(args.directory):
+    paths = init_global() if args.global_ else init_dir(args.directory)
+    for path in paths:
         print(f"Updated: {path}")
-    print("Agents started in this directory will now know about `canopy who` / `canopy send`.")
+    print("Agents started from now on will know about `canopy who` / `canopy send`.")
 
 
 def main() -> None:
@@ -282,6 +283,8 @@ def main() -> None:
     p_collab = subparsers.add_parser(
         "collab", help="Tell agents in a directory how to message each other (CLAUDE.md/AGENTS.md/GEMINI.md)")
     p_collab.add_argument("directory", nargs="?", default=".")
+    p_collab.add_argument("--global", dest="global_", action="store_true",
+                          help="Install in each agent's user-level instructions (applies to every project)")
     p_collab.set_defaults(func=_cmd_collab)
 
     # tmux-widget (for tmux status-right)
