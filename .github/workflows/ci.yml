@@ -15,4 +15,4 @@ jobs:
       - run: canopy --help
       - run: canopy --version
       - run: canopy doctor
-      - run: python -c "import clorch.tui.app, clorch.features, clorch.extras, clorch.doctor"
+      - run: python -c "import canopy.tui.app, canopy.features, canopy.extras, canopy.doctor"

@@ -6,7 +6,7 @@
 
 **A forest-themed mission-control dashboard for all your AI coding agent sessions: [Claude Code](https://docs.claude.com/en/docs/claude-code), [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli) and Google Antigravity.**
 
-Canopy is a terminal UI that shows every running session in one place: what each agent is doing, what it costs, how full its context is, how much plan quota is left, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once.
+Canopy is a terminal UI that shows every running session in one place: what each agent is doing, what it costs, how full its context is, how much plan quota is left, and what needs your attention. Built for people who run many agents at once.
 
 <p align="center"><img src="docs/screenshot.png" alt="Canopy dashboard (demo data)" width="900"></p>
 
@@ -21,11 +21,11 @@ canopy
 
 The script installs `tmux`, `jq`, `pipx` (and Python 3.10+ if needed) with Homebrew, installs Canopy, and sets up hooks for whichever of Claude Code, Copilot CLI and Antigravity it finds. Use `bash -s -- --agents all` to force all three, or `--dry-run` to preview. Prefer to do it by hand? See [Install](#install).
 
-## What Canopy adds over clorch
+## What Canopy adds over canopy
 
 | Area | What you get |
 |---|---|
-| **Look** | Transparent background (shows your terminal wallpaper), a forest colour theme, `▲ CANOPY` branding and a tab-title glyph. `CLORCH_THEME=nord` restores the original colours. |
+| **Look** | Transparent background (shows your terminal wallpaper), a forest colour theme, `▲ CANOPY` branding and a tab-title glyph. `CANOPY_THEME=nord` restores the original colours. |
 | **Plan limits** | Header shows your Claude 5-hour and weekly usage bars with reset times and a "full in 2h10m / ok" burn-rate forecast. |
 | **Cost** | Per-agent `COST` column, folder-level totals in the detail panel, a 7-day per-project history (`H`) and optional daily budgets with alerts (`U`). |
 | **Context alerts** | `!` badge at 80% context, a toast and a macOS notification, and `C` sends `/compact`. |
@@ -38,7 +38,7 @@ The script installs `tmux`, `jq`, `pipx` (and Python 3.10+ if needed) with Homeb
 | **Live preview** | The detail panel shows the last lines of a tmux agent's terminal. |
 | **Organise** | `E` nicknames agents, `G` groups by terminal or folder, `K` kills, `Z` restarts (resume in a new tab). |
 
-Everything from upstream clorch is still here: real-time hook-driven tracking, approve/deny (`y`/`n`/`Y`), YOLO mode, rules engine, action queue, event log, tmux integration.
+Everything from upstream canopy is still here: real-time hook-driven tracking, approve/deny (`y`/`n`/`Y`), YOLO mode, rules engine, action queue, event log, tmux integration.
 
 ## Requirements
 
@@ -82,7 +82,7 @@ canopy                           # start the dashboard
 
 Update later with `pipx upgrade canopy-tui` (or re-run the one-liner). Without pipx: `pip install --user git+https://github.com/Madhurboard/canopy.git`.
 
-This installs two identical commands: `canopy` and `clorch`.
+This installs two identical commands: `canopy` and `canopy`.
 
 ### 1. Install the hooks
 
@@ -115,7 +115,7 @@ Claude Code passes rate-limit info to the status line. This wraps your existing 
 
 ```bash
 canopy limits-setup --dry-run   # preview
-canopy limits-setup             # apply (backup: settings.json.bak-clorch-limits)
+canopy limits-setup             # apply (backup: settings.json.bak-canopy-limits)
 ```
 
 ### 3. Run it
@@ -155,18 +155,18 @@ Press `?` in the app for the full list. The essentials:
 
 | Setting | Purpose |
 |---|---|
-| `CLORCH_THEME=nord` | Original colour theme instead of the forest one |
-| `CLORCH_STUCK_SECS=300` | Seconds of silence before `STUCK` |
-| `CLORCH_LOOP_ERRORS=3` | Errors within 3 min before `LOOP?` |
-| `CLORCH_CTX_ALERT=80` | Context % that triggers the alert |
+| `CANOPY_THEME=nord` | Original colour theme instead of the forest one |
+| `CANOPY_STUCK_SECS=300` | Seconds of silence before `STUCK` |
+| `CANOPY_LOOP_ERRORS=3` | Errors within 3 min before `LOOP?` |
+| `CANOPY_CTX_ALERT=80` | Context % that triggers the alert |
 | `CANOPY_NO_TMUX=1` | Run the plain dashboard without opening the `canopy` tmux workspace |
-| `CLORCH_NO_TMUX=1` | Don't wrap spawned sessions in tmux |
-| `~/.config/clorch/rules.yaml` | Auto-approve / deny rules (upstream feature) |
-| `~/.config/clorch/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
+| `CANOPY_NO_TMUX=1` | Don't wrap spawned sessions in tmux |
+| `~/.config/canopy/rules.yaml` | Auto-approve / deny rules (upstream feature) |
+| `~/.config/canopy/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
 
 ## Sessions survive restarts
 
-Canopy remembers every session it has seen in `~/.config/clorch/sessions.json` (14 days; `CANOPY_REMEMBER_DAYS` to change). After you quit Canopy, restart tmux or reboot, sessions that are no longer running show up at the bottom as dim `↻ END` rows. Press `→` on one to resume it in the workspace (`claude --resume`, `copilot --resume`, or `agy --conversation`), and `K` to forget it.
+Canopy remembers every session it has seen in `~/.config/canopy/sessions.json` (14 days; `CANOPY_REMEMBER_DAYS` to change). After you quit Canopy, restart tmux or reboot, sessions that are no longer running show up at the bottom as dim `↻ END` rows. Press `→` on one to resume it in the workspace (`claude --resume`, `copilot --resume`, or `agy --conversation`), and `K` to forget it.
 
 ## The workspace (one place for all sessions)
 
@@ -213,8 +213,6 @@ pip install -e .
 canopy
 ```
 
-The Python package keeps the upstream name `clorch` internally to stay easy to merge with upstream changes.
-
 ## Credits & license
 
-Canopy is a fork of [androsovm/clorch](https://github.com/androsovm/clorch) (© 2026 michil). Both are released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
