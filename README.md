@@ -1,0 +1,133 @@
+# ▲ Canopy
+
+**A transparent, forest-themed mission-control dashboard for all your Claude Code sessions.**
+
+Canopy is a terminal UI that shows every running [Claude Code](https://docs.claude.com/en/docs/claude-code) session in one place: what each agent is doing, what it costs, how full its context is, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once, especially from [Warp](https://www.warp.dev).
+
+> Status: personal project, alpha quality. macOS + Warp is the best-tested setup. The core dashboard and tmux features also work on Linux.
+
+## What Canopy adds over clorch
+
+| Area | What you get |
+|---|---|
+| **Look** | Transparent background (shows your terminal wallpaper), a forest colour theme, `▲ CANOPY` branding and a tab-title glyph. `CLORCH_THEME=nord` restores the original colours. |
+| **Plan limits** | Header shows your Claude 5-hour and weekly usage bars with reset times and a "full in 2h10m / ok" burn-rate forecast. |
+| **Cost** | Per-agent `COST` column, folder-level totals in the detail panel, a 7-day per-project history (`H`) and optional daily budgets with alerts (`U`). |
+| **Context alerts** | `!` badge at 80% context, a toast and a macOS notification, and `C` sends `/compact`. |
+| **Stuck / loop detector** | `STUCK` (working but silent for 5 min) and `LOOP?` (repeated errors) badges with notifications. |
+| **Pings** | macOS notification when an agent *finishes* a long task or *needs you* (permission/answer). |
+| **Spawn** | `T` starts a new session in a new Warp tab; `B` creates a git worktree on a new branch and starts Claude there. Sessions run inside their own tmux session so they can be remote-controlled. |
+| **Warp + VS Code agents** | Jump to Warp agents by tab, resume VS Code agents in a Warp tab, approve/deny and message agents in Warp (via keystrokes) or tmux (via `send-keys`). |
+| **Message agents** | `M` types a prompt into the selected agent without switching to it. |
+| **Live preview** | The detail panel shows the last lines of a tmux agent's terminal. |
+| **Organise** | `E` nicknames agents, `G` groups by terminal or folder, `K` kills, `Z` restarts (resume in a new tab). |
+
+Everything from upstream clorch is still here: real-time hook-driven tracking, approve/deny (`y`/`n`/`Y`), YOLO mode, rules engine, action queue, event log, tmux integration.
+
+## Requirements
+
+- Python 3.10+
+- [Claude Code](https://docs.claude.com/en/docs/claude-code)
+- `tmux` (recommended: required for sending keys, `/compact`, live preview)
+- macOS for Warp tab control and notifications (uses AppleScript / System Events; grant your terminal and Warp **Accessibility** access in System Settings → Privacy & Security)
+
+## Install
+
+```bash
+# recommended
+pipx install git+https://github.com/Madhurboard/canopy.git
+
+# or with pip
+pip install --user git+https://github.com/Madhurboard/canopy.git
+```
+
+This installs two identical commands: `canopy` and `clorch`.
+
+### 1. Install the hooks
+
+Canopy learns about sessions through Claude Code hooks.
+
+```bash
+canopy init        # adds hooks to ~/.claude/settings.json (backs up first)
+```
+
+Restart any running Claude Code sessions so they pick the hooks up. `canopy uninstall` removes them.
+
+### 2. (Optional) Show your plan limits
+
+Claude Code passes rate-limit info to the status line. This wraps your existing status line so Canopy can read it too:
+
+```bash
+canopy limits-setup --dry-run   # preview
+canopy limits-setup             # apply (backup: settings.json.bak-clorch-limits)
+```
+
+### 3. Run it
+
+```bash
+canopy
+```
+
+For a transparent background, set your terminal's background opacity/wallpaper; Canopy uses your terminal's default background.
+
+## Keys
+
+Press `?` in the app for the full list. The essentials:
+
+| Key | Action |
+|---|---|
+| `j`/`k`, `1`-`0` | Move / select agent |
+| `→` | Jump to the agent's tab (tmux, Warp, iTerm, …) |
+| `y` / `n` / `Y` | Approve / deny / approve all permission requests |
+| `!` | YOLO mode (auto-approve) |
+| `T` | New session in a new Warp tab |
+| `B` | New session on a fresh git worktree |
+| `M` | Message the selected agent |
+| `C` | Send `/compact` |
+| `E` | Nickname the agent (`-` clears) |
+| `G` | Group by terminal / folder |
+| `H` | Cost history |
+| `U` | Daily budget for the folder (`-` clears) |
+| `K` / `Z` | Kill / restart agent |
+| `d` | Toggle detail panel |
+| `q` | Quit |
+
+## Configuration
+
+| Setting | Purpose |
+|---|---|
+| `CLORCH_THEME=nord` | Original colour theme instead of the forest one |
+| `CLORCH_STUCK_SECS=300` | Seconds of silence before `STUCK` |
+| `CLORCH_LOOP_ERRORS=3` | Errors within 3 min before `LOOP?` |
+| `CLORCH_CTX_ALERT=80` | Context % that triggers the alert |
+| `CLORCH_NO_TMUX=1` | Don't wrap spawned sessions in tmux |
+| `~/.config/clorch/rules.yaml` | Auto-approve / deny rules (upstream feature) |
+| `~/.config/clorch/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
+
+## How agent control works
+
+- **tmux agents** are controlled with `tmux send-keys`: approvals, messages and `/compact` are sent silently. Sessions started with `T`/`B` run in their own tmux session (`cl-<folder>-<id>`), so they always support this.
+- **Warp agents (not in tmux)** are found by cycling tabs (`⌘1`…`⌘9`) and matching the tab title to the session's title in `~/.claude/projects/**/*.jsonl`, then typed into with System Events keystrokes. This briefly takes over your keyboard and needs Accessibility permission.
+- **VS Code agents** can't be driven directly, so Canopy resumes the same session (`claude --resume <id>`) in a new Warp tab.
+
+## Limitations
+
+- Warp has no public tab API: the tab lookup is heuristic and only searches the first 9 tabs.
+- Plan-limit data only appears after the status-line wrapper has run once; the forecast needs a few samples.
+- Cost history starts from when you first run Canopy.
+- Changes to the status line or hooks edit `~/.claude/settings.json`; backups are made, but review the diffs if you have a custom setup.
+
+## Development
+
+```bash
+git clone https://github.com/Madhurboard/canopy.git && cd canopy
+python -m venv .venv && . .venv/bin/activate
+pip install -e .
+canopy
+```
+
+The Python package keeps the upstream name `clorch` internally to stay easy to merge with upstream changes.
+
+## Credits & license
+
+Canopy is a fork of [androsovm/clorch](https://github.com/androsovm/clorch) (© 2026 michil). Both are released under the [MIT License](LICENSE).
