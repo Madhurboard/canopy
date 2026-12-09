@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a bug or setup problem with Canopy
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `canopy ...`
+        2. Press `...`
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `canopy doctor`
+      description: Please run `canopy doctor` and paste the output here.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and terminal
+      placeholder: "e.g. macOS 15.3, Warp / iTerm2 / Ghostty / Linux"
+    validations:
+      required: true

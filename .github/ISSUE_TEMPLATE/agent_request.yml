@@ -1,0 +1,22 @@
+name: Request CLI agent support
+description: Suggest another AI coding CLI (Codex, OpenCode, Gemini CLI, etc.) for Canopy to track
+title: "[Agent]: "
+labels: ["enhancement", "good first issue"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: CLI / Agent name
+      placeholder: "e.g. OpenAI Codex CLI, OpenCode, Gemini CLI"
+    validations:
+      required: true
+  - type: textarea
+    id: hooks
+    attributes:
+      label: How does this tool emit hooks or session state?
+      description: Link to its hooks documentation or local session/transcript files if known.
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What do you most want Canopy to show or control for it?
+      placeholder: "e.g. WORK/PERM/WAIT status, quota usage, /compact, resume in stage"

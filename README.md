@@ -121,7 +121,8 @@ canopy limits-setup             # apply (backup: settings.json.bak-clorch-limits
 ### 3. Run it
 
 ```bash
-canopy
+canopy          # launch dashboard + tmux stage
+canopy doctor   # verify Python, jq, tmux, hooks, and plan limits
 ```
 
 For a transparent background, set your terminal's background opacity/wallpaper; Canopy uses your terminal's default background.
@@ -133,10 +134,9 @@ Press `?` in the app for the full list. The essentials:
 | Key | Action |
 |---|---|
 | `j`/`k`, `1`-`0` | Move / select agent |
-| `→` | Jump to the agent's tab (tmux, Warp, iTerm, …) |
+| `→` | Show agent on the stage (workspace) / jump to its tab |
 | `y` / `n` / `Y` | Approve / deny / approve all permission requests |
 | `!` | YOLO mode (auto-approve) |
-| `→` | Show agent on the stage (workspace) / jump to its tab |
 | `T` | New session: pick Claude / Copilot / Antigravity (`c`/`p`/`a` or arrows + Enter), then the folder |
 | `B` | New session on a fresh git worktree (same agent picker) |
 | `M` | Message the selected agent |
@@ -158,6 +158,7 @@ Press `?` in the app for the full list. The essentials:
 | `CLORCH_STUCK_SECS=300` | Seconds of silence before `STUCK` |
 | `CLORCH_LOOP_ERRORS=3` | Errors within 3 min before `LOOP?` |
 | `CLORCH_CTX_ALERT=80` | Context % that triggers the alert |
+| `CANOPY_NO_TMUX=1` | Run the plain dashboard without opening the `canopy` tmux workspace |
 | `CLORCH_NO_TMUX=1` | Don't wrap spawned sessions in tmux |
 | `~/.config/clorch/rules.yaml` | Auto-approve / deny rules (upstream feature) |
 | `~/.config/clorch/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
