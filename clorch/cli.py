@@ -30,6 +30,17 @@ def _cmd_dash(args: argparse.Namespace) -> None:
     run_dashboard()
 
 
+def _cmd_stage(args: argparse.Namespace) -> None:
+    from clorch import features as F
+
+    if args.action == "dash":
+        F.focus_dash()
+    elif args.action == "stage":
+        F.focus_stage()
+    else:
+        F.stage_cycle(1 if args.action == "next" else -1)
+
+
 def _cmd_status(args: argparse.Namespace) -> None:
     """Print a one-line status summary to stdout."""
     from clorch.state.manager import StateManager
@@ -211,6 +222,10 @@ def main() -> None:
     )
     p_limits.add_argument("--dry-run", action="store_true", default=False)
     p_limits.set_defaults(func=_cmd_limits_setup)
+
+    p_stage = subparsers.add_parser("stage", help="Control the workspace stage (used by key bindings)")
+    p_stage.add_argument("action", choices=["next", "prev", "dash", "stage"])
+    p_stage.set_defaults(func=_cmd_stage)
 
     args = parser.parse_args()
 

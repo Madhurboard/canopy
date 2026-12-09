@@ -179,7 +179,11 @@ class HelpScreen(ModalScreen[None]):
                      ("K", "Kill selected agent (confirm)"),
                      ("Z", "Restart: kill + resume in the workspace"),
                      ("O", "Open the agent's folder in VS Code"),
-                     ("\u2192", "Show agent on the stage (right pane)")):
+                     ("\u2192", "Show agent on the stage (right pane)"),
+                     ("A", "Move ALL agents into the workspace (instant switching)"),
+                     ("Tab", "Focus the stage pane"),
+                     ("F2", "From the stage: back to dashboard (also Ctrl+\\)"),
+                     ("F3/F4", "From the stage: previous / next agent")):
             text.append(f"  [{k}]", style=f"bold {CYAN}")
             text.append(f"       {d}\n")
         text.append("  Pings: macOS notice when an agent finishes or needs you\n", style="dim")
@@ -685,6 +689,15 @@ class OrchestratorApp(App):
             self._prompt_kill()
             event.prevent_default()
             return
+        if key == "tab":
+            from clorch.features import focus_stage
+            if focus_stage():
+                event.prevent_default()
+                return
+        if key == "A":
+            self._adopt_all()
+            event.prevent_default()
+            return
         if key == "O":
             self._open_in_vscode()
             event.prevent_default()
@@ -1123,7 +1136,7 @@ class OrchestratorApp(App):
         _sp.run(["open", f"vscode://anthropic.claude-code/open?session={agent.session_id}"],
                 capture_output=True)
 
-    def _adopt_agent(self, agent, confirmed: bool = False) -> None:
+    def _adopt_agent(self, agent, confirmed: bool = False, stage: bool = True) -> None:
         """Move a session from Warp/VS Code into the workspace: stop the original, resume in tmux."""
         import os
         import signal
@@ -1151,10 +1164,33 @@ class OrchestratorApp(App):
                 pass
         pane = spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
         if pane:
-            self._pending_stage.add(pane)
-            self.notify(f"{name}: resumed in the workspace \u2014 it will appear on the stage")
+            if stage:
+                self._pending_stage.add(pane)
+            self.notify(f"{name}: resumed in the workspace" + (" \u2014 it will appear on the stage" if stage else ""))
         else:
             self.notify(f"Could not start {name} in the workspace", severity="error")
+
+    def _adopt_all(self) -> None:
+        """Move every non-tmux agent into the workspace so switching is instant."""
+        from clorch.features import find_pane_id, workspace_exists
+
+        if not workspace_exists():
+            self.notify("Start the dashboard with `canopy` first", severity="warning")
+            return
+        todo = [a for a in self._last_agents if not find_pane_id(a)]
+        if not todo:
+            self.notify("All agents are already in tmux")
+            return
+        busy = sum(1 for a in todo if a.status == AgentStatus.WORKING)
+
+        def on_result(v: str | None) -> None:
+            if (v or "").strip().lower() != "y":
+                return
+            for ag in todo:
+                self._adopt_agent(ag, confirmed=True, stage=False)
+
+        self.push_screen(PromptScreen(
+            f"Move {len(todo)} agents into the workspace ({busy} working)? type y", "y"), on_result)
 
     def _open_in_vscode(self) -> None:
         import subprocess as _sp

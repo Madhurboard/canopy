@@ -123,6 +123,9 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
   status bar: one tmux window per agent
 ```
 
+- `→` swaps the selected agent's pane onto the stage in one tmux call (focus stays on the dashboard so you can keep pressing `→`/`j`/`k`). `Tab` moves focus to the stage.
+- **Keys that work while you're typing in the stage** (tmux root bindings, active only in the workspace session): `F2` or `Ctrl+\` back to the dashboard, `F3`/`F4` previous/next agent, `F5` focus stage.
+- `A` moves every non-tmux agent into the workspace in one go, so every later switch is instant.
 - `→` swaps the selected agent's pane onto the stage. Click the right pane (mouse is on) to type to it.
 - `T` / `B` / `Z` start sessions as new windows of this workspace. Pressing `→` on a Warp or VS Code session moves it in automatically (see Limitations).
 - Quit the dashboard and run `canopy` again to get it back; agents keep running.

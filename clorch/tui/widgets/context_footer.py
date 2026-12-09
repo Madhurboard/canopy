@@ -18,7 +18,7 @@ class ContextFooter(Static):
 
     DEFAULT_CSS = """
     ContextFooter {
-        height: 3;
+        height: 4;
         padding: 0 1;
     }
     """
@@ -78,6 +78,8 @@ class ContextFooter(Static):
             k("T", "new session"); k("B", "git worktree"); k("C", "compact"); k("E", "nickname")
             k("G", "group by"); k("!", "yolo")
             text.append("\n")
-            k("M", "message"); k("H", "history"); k("U", "budget"); k("K", "kill"); k("Z", "restart"); k("O", "open VS Code")
+            k("M", "message"); k("H", "history"); k("U", "budget"); k("K", "kill"); k("Z", "restart"); k("O", "open VS Code"); k("A", "adopt all")
+            text.append("\n")
+            k("Tab", "focus stage"); k("F2", "back to dashboard"); k("F3/F4", "prev/next agent")
 
         self.update(text)

@@ -162,12 +162,13 @@ def workspace_exists() -> bool:
 
 def _panes() -> list[dict]:
     r = _tm("list-panes", "-a", "-F",
-            "#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_id}\t#{window_name}\t#{@canopy_ph}")
+            "#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_id}\t#{window_name}\t#{@canopy_ph}\t#{@canopy_dash}")
     rows = []
     for ln in r.stdout.splitlines():
         p = ln.split("\t")
-        if len(p) == 6:
-            rows.append(dict(id=p[0], tty=p[1], session=p[2], win=p[3], wname=p[4], ph=p[5] == "1"))
+        if len(p) == 7:
+            rows.append(dict(id=p[0], tty=p[1], session=p[2], win=p[3], wname=p[4],
+                             ph=p[5] == "1", dash=p[6] == "1"))
     return rows
 
 
@@ -208,36 +209,84 @@ def spawn_window(cwd: str, command: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def stage_pane(target: str) -> bool:
-    """Show *target* pane in the stage slot next to the dashboard (no tab switching)."""
+def _dash_pane(panes) -> dict | None:
     me = os.environ.get("TMUX_PANE", "")
-    panes = _panes()
-    mine = next((p for p in panes if p["id"] == me), None)
+    mine = next((p for p in panes if p["id"] == me and p["dash"]), None)
+    return mine or next((p for p in panes if p["dash"] and p["session"] == WORKSPACE), None)
+
+
+def stage_pane(target: str, panes: list[dict] | None = None) -> bool:
+    """Show *target* pane in the stage slot next to the dashboard (one tmux call)."""
+    panes = panes or _panes()
+    mine = _dash_pane(panes)
     if not mine:
         return False
-    win = mine["win"]
+    me, win = mine["id"], mine["win"]
     ph = next((p for p in panes if p["ph"]), None)
     slot = next((p for p in panes if p["win"] == win and p["id"] != me), None)
     if slot and slot["id"] == target:
         return True
+    cmds: list[str] = []
     if slot is None:
         if ph:
-            if _tm("join-pane", "-h", "-d", "-s", ph["id"], "-t", me, "-l", "58%").returncode != 0:
-                return False
-            slot = dict(ph, win=win)
+            cmds += ["join-pane", "-h", "-d", "-s", ph["id"], "-t", me, "-l", "58%", ";"]
+            slot = ph
         else:
             r = _tm("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", me, "-l", "58%", _PH_TEXT)
             if r.returncode != 0:
                 return False
             _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_ph", "1")
-            ph = dict(id=r.stdout.strip())
-            slot = dict(id=ph["id"], ph=True)
-    if ph and not slot.get("ph"):
-        _tm("swap-pane", "-d", "-s", slot["id"], "-t", ph["id"])  # unstage previous agent
-        slot = ph
+            ph = slot = dict(id=r.stdout.strip(), ph=True)
     if ph is None:  # no placeholder: swap straight
-        return _tm("swap-pane", "-d", "-s", target, "-t", slot["id"]).returncode == 0
-    return _tm("swap-pane", "-d", "-s", target, "-t", ph["id"]).returncode == 0
+        cmds += ["swap-pane", "-d", "-s", target, "-t", slot["id"]]
+    else:
+        if not slot.get("ph"):
+            cmds += ["swap-pane", "-d", "-s", slot["id"], "-t", ph["id"], ";"]  # unstage previous
+        cmds += ["swap-pane", "-d", "-s", target, "-t", ph["id"]]
+    return _tm(*cmds).returncode == 0
+
+
+def agent_panes(panes: list[dict] | None = None) -> list[str]:
+    """Pane ids of workspace agents (not the dashboard or placeholder), in stable order."""
+    panes = panes or _panes()
+    out = [p for p in panes if p["session"] == WORKSPACE and not p["ph"] and not p["dash"]]
+    return [p["id"] for p in sorted(out, key=lambda p: int(p["id"][1:]))]
+
+
+def stage_cycle(delta: int) -> bool:
+    """Show the next/previous agent on the stage."""
+    panes = _panes()
+    mine = _dash_pane(panes)
+    ids = agent_panes(panes)
+    if not mine or not ids:
+        return False
+    slot = next((p for p in panes if p["win"] == mine["win"] and p["id"] != mine["id"]), None)
+    cur = ids.index(slot["id"]) if slot and slot["id"] in ids else (-1 if delta > 0 else 0)
+    return stage_pane(ids[(cur + delta) % len(ids)], panes)
+
+
+def focus_dash() -> None:
+    mine = _dash_pane(_panes())
+    if mine:
+        _tm("select-window", "-t", mine["win"], ";", "select-pane", "-t", mine["id"])
+
+
+def focus_stage() -> bool:
+    panes = _panes()
+    mine = _dash_pane(panes)
+    slot = mine and next((p for p in panes if p["win"] == mine["win"] and p["id"] != mine["id"]), None)
+    if slot:
+        _tm("select-pane", "-t", slot["id"])
+        return True
+    return False
+
+
+def install_keys(exe: str) -> None:
+    """Root key bindings (only active inside the workspace session)."""
+    guard = "#{==:#{session_name}," + WORKSPACE + "}"
+    for key, sub in (("F2", "dash"), ("C-\\", "dash"), ("F3", "prev"), ("F4", "next"), ("F5", "stage")):
+        _tm("bind-key", "-n", key, "if-shell", "-F", guard,
+            f"run-shell -b '{exe} stage {sub}'", f"send-keys {key}" if key.startswith("F") else "send-keys C-\\")
 
 
 def bootstrap_workspace(inner_cmd: str) -> None:
@@ -262,4 +311,5 @@ def bootstrap_workspace(inner_cmd: str) -> None:
                     "-l", "42%", f"CANOPY_INNER=1 {inner_cmd}")
             if r.returncode == 0:
                 _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_dash", "1")
+    install_keys(inner_cmd)
     os.execvp("tmux", ["tmux", "attach", "-t", WORKSPACE])
