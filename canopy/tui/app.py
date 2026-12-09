@@ -471,6 +471,7 @@ class OrchestratorApp(App):
         table.update_agents(agents + self._sessions.ended(live_ids))
         table.update_actions(self._action_items)
         self._sync_questions(agents)
+        self._tail_messages()
 
         # --- Event detection (BEFORE updating _prev_states and _prev_tool_counts) ---
         event_log = self.query_one("#event-log-panel", EventLog)
@@ -608,6 +609,36 @@ class OrchestratorApp(App):
 
     def _sync_questions(self, agents: list[AgentState]) -> None:
         self.query_one("#question-dock").sync(agents)
+
+    def _tail_messages(self) -> None:
+        """Show agent-to-agent messages (canopy send) in the Events panel."""
+        import json as _json
+        from canopy.collab import MESSAGES_PATH
+
+        try:
+            size = MESSAGES_PATH.stat().st_size
+        except OSError:
+            return
+        off = getattr(self, "_msg_off", None)
+        if off is None or size < off:
+            self._msg_off = size   # start from "now"; don't replay old history
+            return
+        if size == off:
+            return
+        try:
+            with MESSAGES_PATH.open() as f:
+                f.seek(off)
+                chunk = f.read()
+        except OSError:
+            return
+        self._msg_off = size
+        log = self.query_one("#event-log-panel", EventLog)
+        for ln in chunk.splitlines():
+            try:
+                r = _json.loads(ln)
+            except ValueError:
+                continue
+            log.write_event(f"{r.get('from')}\u2192{r.get('to')}", "\u2709", (r.get("text") or "")[:80], "cyan")
 
     def _decorate_agents(self, agents: list[AgentState]) -> None:
         """Apply nicknames and run the stuck/loop detector."""
@@ -1227,25 +1258,10 @@ class OrchestratorApp(App):
         """Type *text* + Enter into the agent's terminal. Returns how, or None."""
         if agent.ended:
             return None
-        from canopy.tmux.session import TmuxSession
+        from canopy.deliver import type_into_tmux
 
-        from canopy.features import find_pane_id
-        pid = find_pane_id(agent)
-        if pid:
-            import subprocess as _sp
-            if _sp.run(["tmux", "send-keys", "-t", pid, "-l", text], capture_output=True).returncode == 0:
-                if enter:
-                    _sp.run(["tmux", "send-keys", "-t", pid, "Enter"], capture_output=True)
-                return "tmux"
-        if agent.tmux_window:
-            tmux = TmuxSession(session_name=agent.tmux_session or None)
-            if tmux.is_available() and tmux.exists():
-                wt = agent.tmux_window_index or agent.tmux_window
-                target = tmux.get_pane_target(wt, agent.tmux_pane or "0")
-                if tmux.send_keys(target, text, literal=True):
-                    if enter:
-                        tmux.send_keys(target, "Enter")
-                    return "tmux"
+        if type_into_tmux(agent, text, enter):
+            return "tmux"
         if (agent.term_program or "") == "WarpTerminal":
             name = agent.project_name or agent.session_id[:12]
             if self._focus_warp_agent(agent, name):

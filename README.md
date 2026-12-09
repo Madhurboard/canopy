@@ -195,6 +195,19 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
 - **Warp agents (not in tmux)** are found by cycling tabs (`⌘1`…`⌘9`) and matching the tab title to the session's title in `~/.claude/projects/**/*.jsonl`, then typed into with System Events keystrokes. This briefly takes over your keyboard and needs Accessibility permission.
 - **VS Code agents** can't be driven directly, so Canopy resumes the same session (`claude --resume <id>`) in a new Warp tab.
 
+## Agents working together
+
+Claude, Copilot and Antigravity can share a directory and message each other through Canopy. Each agent just runs a shell command:
+
+```bash
+canopy collab .                 # once per project: teaches the agents (CLAUDE.md / AGENTS.md / GEMINI.md)
+canopy who                      # an agent lists who else is running
+canopy send copilot "please write tests for api/users.py"
+canopy send 1a7703a2 "done, see api/users.py"      # by session id (the message tells the receiver how to reply)
+```
+
+The message arrives in the target's terminal as `[canopy msg from claude:1a7703a2@proj] ...` and shows up in the dashboard's Events panel. Safety: Canopy never types into an agent that is waiting on a permission prompt or question, limits each pair to 20 messages per 10 minutes (`CANOPY_MSG_LIMIT`), and the target must be running in tmux (start agents with `T`).
+
 ## Limitations
 
 - `→` on an agent that isn't in tmux (a Warp tab, a VS Code panel or terminal) **moves it into the workspace**: the original process is stopped and the same session is resumed in a tmux window and shown on the stage. If the agent is mid-task you are asked to confirm. Optional legacy behaviours: `CANOPY_VSCODE_JUMP=1` (focus the VS Code window and open the session there) and `CANOPY_TAB_JUMP=1` (heuristic Warp tab search).

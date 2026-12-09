@@ -206,6 +206,29 @@ def _cmd_limits_setup(args: argparse.Namespace) -> None:
 # Main entry point
 # ------------------------------------------------------------------
 
+def _cmd_who(args: argparse.Namespace) -> None:
+    from canopy.collab import who_lines
+
+    print("\n".join(who_lines()))
+
+
+def _cmd_send(args: argparse.Namespace) -> None:
+    from canopy.collab import send
+
+    ok, msg = send(args.to, " ".join(args.message), args.as_kind)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_collab(args: argparse.Namespace) -> None:
+    from canopy.collab import init_dir
+
+    for path in init_dir(args.directory):
+        print(f"Updated: {path}")
+    print("Agents started in this directory will now know about `canopy who` / `canopy send`.")
+
+
 def main() -> None:
     from canopy import __version__
 
@@ -245,6 +268,21 @@ def main() -> None:
     # list (table for terminal)
     p_list = subparsers.add_parser("list", help="List agents with status table")
     p_list.set_defaults(func=_cmd_list)
+
+    p_who = subparsers.add_parser("who", help="List running agents (for agents to find each other)")
+    p_who.set_defaults(func=_cmd_who)
+
+    p_send = subparsers.add_parser("send", help="Send a message to another running agent")
+    p_send.add_argument("to", help="claude | copilot | agy | session id prefix | project name")
+    p_send.add_argument("message", nargs="+")
+    p_send.add_argument("--as", dest="as_kind", default=None,
+                        help="Which agent you are (only needed when it can't be detected)")
+    p_send.set_defaults(func=_cmd_send)
+
+    p_collab = subparsers.add_parser(
+        "collab", help="Tell agents in a directory how to message each other (CLAUDE.md/AGENTS.md/GEMINI.md)")
+    p_collab.add_argument("directory", nargs="?", default=".")
+    p_collab.set_defaults(func=_cmd_collab)
 
     # tmux-widget (for tmux status-right)
     p_widget = subparsers.add_parser(
