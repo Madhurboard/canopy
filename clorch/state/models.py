@@ -82,6 +82,7 @@ class AgentState:
     tmux_window_index: str = ""
     term_program: str = ""
     tool_request_summary: str | None = None
+    question: dict | None = None  # {text, header, options[], more} while WAITING_ANSWER
     # Set by the dashboard (not persisted): stuck/loop flag and original project name
     flag: str = ""
     orig_name: str = ""
@@ -215,6 +216,7 @@ class AgentState:
             tmux_window_index=data.get("tmux_window_index", ""),
             term_program=data.get("term_program", ""),
             tool_request_summary=data.get("tool_request_summary"),
+            question=data.get("question") if isinstance(data.get("question"), dict) else None,
             agent=data.get("agent") or "claude",
         )
 

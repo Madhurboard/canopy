@@ -202,6 +202,12 @@ class HelpScreen(ModalScreen[None]):
         text = Text()
         text.append("CLAUDE ORCH HELP\n\n", style=f"bold {CYAN}")
 
+        text.append("QUESTIONS\n", style=f"bold {YELLOW}")
+        text.append("  Pops up by itself when any agent asks you something;\n")
+        text.append("  ", style="")
+        text.append("[Q]", style=f"bold {CYAN}")
+        text.append(" reopens it. Enter sends your answer.\n\n")
+
         text.append("PERMISSION APPROVAL\n", style=f"bold {YELLOW}")
         text.append("  1. Press ", style="")
         text.append("[a-z]", style=f"bold {CYAN}")
@@ -341,6 +347,8 @@ class OrchestratorApp(App):
         self._detail_mode = "normal"  # "normal" | "expanded" | "hidden"
         self._focused_action: ActionItem | None = None
         self._action_items: list[ActionItem] = []
+        self._q_seen: set[str] = set()
+        self._q_screen = None
         self._has_ever_approved: bool = False
         self._hint_shown: bool = False
         self._anim_frame: int = 0
@@ -460,6 +468,7 @@ class OrchestratorApp(App):
         live_ids = {a.session_id for a in agents}
         table.update_agents(agents + self._sessions.ended(live_ids))
         table.update_actions(self._action_items)
+        self._sync_questions(agents)
 
         # --- Event detection (BEFORE updating _prev_states and _prev_tool_counts) ---
         event_log = self.query_one("#event-log-panel", EventLog)
@@ -579,6 +588,42 @@ class OrchestratorApp(App):
 
         # Update footer context
         self._update_footer_mode()
+
+    # ------------------------------------------------------------------
+    # Question stack (agents asking the human something)
+    # ------------------------------------------------------------------
+
+    def _open_questions(self, force: bool = False) -> None:
+        from clorch.tui.questions import QuestionScreen, waiting_questions
+
+        if isinstance(self.screen, QuestionScreen):
+            return
+        if not waiting_questions(self._last_agents):
+            if force:
+                self.notify("No agent is waiting on a question")
+            return
+        screen = QuestionScreen(self._type_into)
+        self._q_screen = screen
+        self.push_screen(screen, lambda _r: self._q_closed(screen))
+
+    def _q_closed(self, screen) -> None:
+        self._q_seen |= screen.seen
+        self._q_screen = None
+
+    def _sync_questions(self, agents: list[AgentState]) -> None:
+        """Pop the stack open (stealing focus) when an agent asks something new."""
+        from clorch.tui.questions import QuestionScreen, question_key, waiting_questions
+
+        waiting = waiting_questions(agents)
+        if isinstance(self.screen, QuestionScreen):
+            self.screen.sync(agents)
+            return
+        fresh = [a for a in waiting if question_key(a) not in self._q_seen]
+        # Only interrupt from the main screen: never yank focus out of another dialog.
+        if fresh and len(self.screen_stack) == 1:
+            self._open_questions()
+        elif not waiting:
+            self._q_seen.clear()
 
     def _decorate_agents(self, agents: list[AgentState]) -> None:
         """Apply nicknames and run the stuck/loop detector."""
@@ -721,6 +766,12 @@ class OrchestratorApp(App):
             return
 
         # Shift+T: new Claude session in a new Warp tab
+        # Q — open the question stack
+        if key == "Q":
+            self._open_questions(force=True)
+            event.prevent_default()
+            return
+
         if key == "T":
             self._prompt_new_session()
             event.prevent_default()
@@ -1186,7 +1237,7 @@ class OrchestratorApp(App):
             return False
         return focus_tab_by_titles(session_title_candidates(agent.session_id))
 
-    def _type_into(self, agent: AgentState, text: str) -> str | None:
+    def _type_into(self, agent: AgentState, text: str, enter: bool = True) -> str | None:
         """Type *text* + Enter into the agent's terminal. Returns how, or None."""
         if agent.ended:
             return None
@@ -1197,7 +1248,8 @@ class OrchestratorApp(App):
         if pid:
             import subprocess as _sp
             if _sp.run(["tmux", "send-keys", "-t", pid, "-l", text], capture_output=True).returncode == 0:
-                _sp.run(["tmux", "send-keys", "-t", pid, "Enter"], capture_output=True)
+                if enter:
+                    _sp.run(["tmux", "send-keys", "-t", pid, "Enter"], capture_output=True)
                 return "tmux"
         if agent.tmux_window:
             tmux = TmuxSession(session_name=agent.tmux_session or None)
@@ -1205,7 +1257,8 @@ class OrchestratorApp(App):
                 wt = agent.tmux_window_index or agent.tmux_window
                 target = tmux.get_pane_target(wt, agent.tmux_pane or "0")
                 if tmux.send_keys(target, text, literal=True):
-                    tmux.send_keys(target, "Enter")
+                    if enter:
+                        tmux.send_keys(target, "Enter")
                     return "tmux"
         if (agent.term_program or "") == "WarpTerminal":
             name = agent.project_name or agent.session_id[:12]

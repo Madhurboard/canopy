@@ -102,7 +102,8 @@ if [[ -n "$NEW_STATUS" ]]; then
         .status = $status |
         .last_event = $last_event |
         .last_event_time = $last_event_time |
-        .notification_message = $notification_message
+        .notification_message = $notification_message |
+        (if $status == "WAITING_ANSWER" then .question = {text: $notification_message, header: "", options: [], more: 0} else . end)
         ' > "$TEMP_FILE"
 else
     echo "$CURRENT_STATE" | jq \

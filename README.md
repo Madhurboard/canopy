@@ -139,6 +139,7 @@ Press `?` in the app for the full list. The essentials:
 | `!` | YOLO mode (auto-approve) |
 | `T` | New session: pick Claude / Copilot / Antigravity (`c`/`p`/`a` or arrows + Enter), then the folder |
 | `B` | New session on a fresh git worktree (same agent picker) |
+| `Q` | Question stack: every agent asking you something, answer inline (pops up on its own) |
 | `M` | Message the selected agent |
 | `C` | Send `/compact` |
 | `E` | Nickname the agent (`-` clears) |

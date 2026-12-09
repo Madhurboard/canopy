@@ -169,6 +169,27 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
 # Temp file for atomic write
 TEMP_FILE="$(mktemp "${STATE_DIR}/.tmp.XXXXXX")"
 
+# Question tools: the agent is asking the human something (Claude AskUserQuestion,
+# Copilot ask_user, ...). Shown in the dashboard's question stack so it can be answered.
+is_question_tool() {
+    local t; t="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    [[ "$t" == "askuserquestion" || "$t" == "ask_user" || "$t" == "askuser" \
+       || "$t" == "ask_question" || "$t" == "ask_followup_question" || "$t" == "notify_user" ]]
+}
+
+# {text, options[], more} from a question tool's input (first question; `more` = how many follow)
+QUESTION_JQ='
+    (.tool_input // {}) as $i |
+    ($i.questions // null) as $qs |
+    (if ($qs | type) == "array" and ($qs | length) > 0 then $qs[0] else $i end) as $q |
+    {
+        text: ($q.question // $q.prompt // $q.message // $q.text // ""),
+        header: ($q.header // ""),
+        options: [ ($q.options // $q.choices // [])[]? |
+                   (if type == "object" then (.label // .title // .value // (. | tostring)) else tostring end) ],
+        more: (if ($qs | type) == "array" then ($qs | length) - 1 else 0 end)
+    }'
+
 case "$EVENT" in
     SessionStart)
         CWD="$(echo "$INPUT_JSON" | jq -r '.cwd // ""')"
@@ -222,6 +243,25 @@ case "$EVENT" in
     PreToolUse)
         TOOL_NAME="$(echo "$INPUT_JSON" | jq -r '.tool_name // "unknown"')"
 
+        if is_question_tool "$TOOL_NAME"; then
+            QUESTION="$(echo "$INPUT_JSON" | jq -c "$QUESTION_JQ")"
+            echo "$CURRENT_STATE" | jq \
+                --argjson q "$QUESTION" \
+                --arg tool "$TOOL_NAME" \
+                --arg last_event_time "$NOW" \
+                '
+                .status = "WAITING_ANSWER" |
+                .last_tool = $tool |
+                .last_event = "PreToolUse" |
+                .last_event_time = $last_event_time |
+                .question = $q |
+                .notification_message = $q.text |
+                .tool_request_summary = null
+                ' > "$TEMP_FILE"
+            mv "$TEMP_FILE" "$STATE_FILE"
+            exit 0
+        fi
+
         echo "$CURRENT_STATE" | jq \
             --arg status "WORKING" \
             --arg tool "$TOOL_NAME" \
@@ -233,6 +273,7 @@ case "$EVENT" in
             .last_event = $last_event |
             .last_event_time = $last_event_time |
             .notification_message = null |
+            .question = null |
             .tool_request_summary = null |
             .tool_count = ((.tool_count // 0) + 1) |
             .activity_history = (
@@ -253,6 +294,7 @@ case "$EVENT" in
             .last_event = $last_event |
             .last_event_time = $last_event_time |
             .notification_message = null |
+            .question = null |
             .tool_request_summary = null
             ' > "$TEMP_FILE"
         mv "$TEMP_FILE" "$STATE_FILE"
@@ -301,6 +343,25 @@ case "$EVENT" in
 
     PermissionRequest)
         TOOL_NAME="$(echo "$INPUT_JSON" | jq -r '.tool_name // "unknown"')"
+
+        if is_question_tool "$TOOL_NAME"; then
+            QUESTION="$(echo "$INPUT_JSON" | jq -c "$QUESTION_JQ")"
+            echo "$CURRENT_STATE" | jq \
+                --argjson q "$QUESTION" \
+                --arg tool "$TOOL_NAME" \
+                --arg last_event_time "$NOW" \
+                '
+                .status = "WAITING_ANSWER" |
+                .last_tool = $tool |
+                .last_event = "PermissionRequest" |
+                .last_event_time = $last_event_time |
+                .question = $q |
+                .notification_message = $q.text |
+                .tool_request_summary = null
+                ' > "$TEMP_FILE"
+            mv "$TEMP_FILE" "$STATE_FILE"
+            exit 0
+        fi
 
         # Build tool_request_summary from tool_input for TUI detail view
         TOOL_SUMMARY="$(echo "$INPUT_JSON" | jq -r --arg tool "$TOOL_NAME" '
@@ -357,6 +418,7 @@ case "$EVENT" in
             .last_event = $last_event |
             .last_event_time = $last_event_time |
             .notification_message = null |
+            .question = null |
             .tool_request_summary = null
             ' > "$TEMP_FILE"
         mv "$TEMP_FILE" "$STATE_FILE"
