@@ -1049,6 +1049,18 @@ class OrchestratorApp(App):
                     focus_stage()
                 self._warp_paste_hint = False
                 return True
+        import os as _os
+        if _os.environ.get("TERM_PROGRAM") != "WarpTerminal":
+            # Not Warp: open the tab with whatever terminal we are in (iTerm2, Terminal.app, ...)
+            try:
+                import shlex
+                from clorch.extras import _in_tmux
+                from clorch.terminal.detect import get_backend
+                if get_backend().open_tab(f"cd {shlex.quote(cwd)} && {_in_tmux(cwd, command)}"):
+                    self._warp_paste_hint = False
+                    return True
+            except Exception:
+                pass
         res = warp_run(cwd, command)
         self._warp_paste_hint = res == "paste"
         return res is not None

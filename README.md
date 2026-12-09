@@ -1,14 +1,25 @@
-# ▲ Canopy
+<p align="center"><img src="docs/banner.png" alt="Canopy: mission control for your AI coding agents" width="860"></p>
 
-[![CI](https://github.com/Madhurboard/canopy/actions/workflows/ci.yml/badge.svg)](https://github.com/Madhurboard/canopy/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/Madhurboard/canopy/actions/workflows/ci.yml"><img src="https://github.com/Madhurboard/canopy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
 
-**A transparent, forest-themed mission-control dashboard for all your Claude Code sessions.**
+**A forest-themed mission-control dashboard for all your AI coding agent sessions: [Claude Code](https://docs.claude.com/en/docs/claude-code), [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli) and Google Antigravity.**
 
-Canopy is a terminal UI that shows every running [Claude Code](https://docs.claude.com/en/docs/claude-code) session in one place: what each agent is doing, what it costs, how full its context is, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once, especially from [Warp](https://www.warp.dev).
+Canopy is a terminal UI that shows every running session in one place: what each agent is doing, what it costs, how full its context is, how much plan quota is left, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once.
 
 <p align="center"><img src="docs/screenshot.png" alt="Canopy dashboard (demo data)" width="900"></p>
 
-> Status: personal project, alpha quality. macOS + Warp is the best-tested setup. The core dashboard and tmux features also work on Linux.
+> Status: personal project, alpha quality. Works in **any terminal** on macOS (the tmux workspace is terminal-independent) and on Linux; Warp, iTerm2 and Terminal.app get a few extra conveniences, see [Which terminal?](#which-terminal).
+
+## Quick install (macOS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Madhurboard/canopy/main/scripts/install.sh | bash
+canopy
+```
+
+The script installs `tmux`, `jq`, `pipx` (and Python 3.10+ if needed) with Homebrew, installs Canopy, and sets up hooks for whichever of Claude Code, Copilot CLI and Antigravity it finds. Use `bash -s -- --agents all` to force all three, or `--dry-run` to preview. Prefer to do it by hand? See [Install](#install).
 
 ## What Canopy adds over clorch
 
@@ -31,20 +42,45 @@ Everything from upstream clorch is still here: real-time hook-driven tracking, a
 
 ## Requirements
 
-- Python 3.10+
-- [Claude Code](https://docs.claude.com/en/docs/claude-code)
-- `tmux` (recommended: required for sending keys, `/compact`, live preview)
-- macOS for Warp tab control and notifications (uses AppleScript / System Events; grant your terminal and Warp **Accessibility** access in System Settings → Privacy & Security)
+- macOS (best tested) or Linux; Python 3.10+
+- `tmux`: powers the workspace, sending keys (approve, `/compact`, messages) and live preview
+- `jq`: used by the hook scripts
+- At least one agent: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli) (`npm install -g @github/copilot`) or [Antigravity](https://antigravity.google) (`agy`)
+- Optional, macOS only: Accessibility access for your terminal if you want Canopy to type into Warp tabs (see below)
+
+### Which terminal?
+
+**Warp is not required.** Run `canopy` from any terminal: it creates a tmux workspace (dashboard on the left, the selected agent on the right) and everything in it works the same in Terminal.app, iTerm2, Ghostty, Warp, VS Code's terminal, and so on.
+
+Terminal-specific bits only apply to agents that were started *outside* the workspace:
+
+| Terminal | What works |
+|---|---|
+| Any (via the tmux workspace) | Dashboard, stage, spawn (`T`/`B`), approve/deny, messages, `/compact`, resume, quota, cost |
+| iTerm2, Terminal.app | Jump to tabs; new sessions outside tmux open as new tabs |
+| Warp | Same, plus tab lookup and typing into Warp tabs (needs Accessibility permission) |
+| Ghostty / others | Workspace features only; jumping to existing tabs is limited |
 
 ## Install
 
+### One command
+
 ```bash
-# recommended
+curl -fsSL https://raw.githubusercontent.com/Madhurboard/canopy/main/scripts/install.sh | bash
+```
+
+### By hand (macOS)
+
+```bash
+brew install tmux jq pipx
+pipx ensurepath
 pipx install git+https://github.com/Madhurboard/canopy.git
 
-# or with pip
-pip install --user git+https://github.com/Madhurboard/canopy.git
+canopy init --agent all          # or just: canopy init   (Claude Code only)
+canopy                           # start the dashboard
 ```
+
+Update later with `pipx upgrade canopy-tui` (or re-run the one-liner). Without pipx: `pip install --user git+https://github.com/Madhurboard/canopy.git`.
 
 This installs two identical commands: `canopy` and `clorch`.
 

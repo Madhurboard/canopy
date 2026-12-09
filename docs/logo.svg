@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Canopy logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22362E"/>
+      <stop offset="1" stop-color="#16231D"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- trunk -->
+  <rect x="238" y="372" width="36" height="52" rx="6" fill="#D9A04E"/>
+  <!-- canopy layers, back to front -->
+  <polygon points="256,196 408,380 104,380" fill="#4E8B73" stroke="#16231D" stroke-width="10" stroke-linejoin="round"/>
+  <polygon points="256,142 372,298 140,298" fill="#7FBFB0" stroke="#16231D" stroke-width="10" stroke-linejoin="round"/>
+  <polygon points="256,88 336,208 176,208" fill="#A8C686" stroke="#16231D" stroke-width="10" stroke-linejoin="round"/>
+  <!-- live-agent ping -->
+  <circle cx="384" cy="120" r="30" fill="none" stroke="#D9A04E" stroke-opacity="0.35" stroke-width="6"/>
+  <circle cx="384" cy="120" r="15" fill="#D9A04E"/>
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-label="Canopy: mission control for your AI coding agents">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22362E"/>
+      <stop offset="1" stop-color="#121D18"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="360" fill="url(#bg)"/>
+  <g transform="translate(70 50) scale(0.5859)">
+    <rect x="238" y="372" width="36" height="52" rx="6" fill="#D9A04E"/>
+    <polygon points="256,196 408,380 104,380" fill="#4E8B73" stroke="#1A2A23" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="256,142 372,298 140,298" fill="#7FBFB0" stroke="#1A2A23" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="256,88 336,208 176,208" fill="#A8C686" stroke="#1A2A23" stroke-width="10" stroke-linejoin="round"/>
+    <circle cx="384" cy="120" r="30" fill="none" stroke="#D9A04E" stroke-opacity="0.35" stroke-width="6"/>
+    <circle cx="384" cy="120" r="15" fill="#D9A04E"/>
+  </g>
+  <text x="420" y="190" font-family="Menlo, 'SF Mono', 'Fira Code', monospace" font-size="132" font-weight="700" fill="#E6E2D3" letter-spacing="2">canopy</text>
+  <text x="424" y="250" font-family="Menlo, 'SF Mono', 'Fira Code', monospace" font-size="30" fill="#8A9A86">mission control for your AI coding agents</text>
+  <g font-family="Menlo, 'SF Mono', 'Fira Code', monospace" font-size="24" font-weight="700">
+    <rect x="424" y="278" width="190" height="42" rx="21" fill="none" stroke="#A8C686" stroke-width="2"/>
+    <text x="519" y="307" text-anchor="middle" fill="#A8C686">Claude Code</text>
+    <rect x="630" y="278" width="190" height="42" rx="21" fill="none" stroke="#7FBFB0" stroke-width="2"/>
+    <text x="725" y="307" text-anchor="middle" fill="#7FBFB0">Copilot CLI</text>
+    <rect x="836" y="278" width="190" height="42" rx="21" fill="none" stroke="#D9A04E" stroke-width="2"/>
+    <text x="931" y="307" text-anchor="middle" fill="#D9A04E">Antigravity</text>
+  </g>
+</svg>
