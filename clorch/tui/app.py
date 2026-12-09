@@ -1102,6 +1102,27 @@ class OrchestratorApp(App):
                     return "warp"
         return None
 
+    @staticmethod
+    def _is_vscode_extension_agent(agent) -> bool:
+        import subprocess as _sp
+        if not agent.pid:
+            return False
+        try:
+            r = _sp.run(["ps", "-p", str(agent.pid), "-o", "command="],
+                        capture_output=True, text=True, timeout=3)
+        except (OSError, _sp.SubprocessError):
+            return False
+        return "anthropic.claude-code" in r.stdout and "/.vscode/extensions/" in r.stdout
+
+    def _open_vscode_session(self, agent) -> None:
+        import subprocess as _sp
+        import time
+        if agent.cwd:
+            _sp.run(["open", "-a", "Visual Studio Code", agent.cwd], capture_output=True)
+            time.sleep(0.6)
+        _sp.run(["open", f"vscode://anthropic.claude-code/open?session={agent.session_id}"],
+                capture_output=True)
+
     def _open_in_vscode(self) -> None:
         import subprocess as _sp
         agent = self.query_one("#session-list", SessionList).get_selected_agent()
@@ -1278,6 +1299,21 @@ class OrchestratorApp(App):
                 self.notify(f"{name} \u2192 stage (click the right pane to type)")
             else:
                 self.notify("Run the dashboard via `canopy` to use the stage", severity="warning")
+            return
+
+        # Claude Code VS Code *extension* sessions: focus that project's VS Code window,
+        # then open this exact session in it via the extension's link handler.
+        if self._is_vscode_extension_agent(agent):
+            self._open_vscode_session(agent)
+            self.notify(f"{name}: opened in VS Code")
+            return
+
+        # Not in the workspace and not VS Code: no tab juggling unless asked for.
+        import os as _os
+        if (not _os.environ.get("CANOPY_TAB_JUMP")
+                and (agent.term_program or "").lower() != "vscode"):
+            self.notify(f"{name} isn't in the Canopy workspace \u2014 press Z to move it there "
+                        "(restarts it with --resume)", severity="warning", timeout=8)
             return
 
         # VS Code integrated-terminal agents can't be driven by tty/tmux, so
