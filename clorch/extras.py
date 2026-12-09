@@ -187,16 +187,17 @@ def _in_tmux(cwd: str, command: str) -> str:
     name = f"cl-{base}-{random.randrange(16**4):04x}"
     return (f"tmux new-session -d -s {name} -c {shlex.quote(cwd)} {shlex.quote(command)} \\; "
             f"set-option -t {name} set-titles on \\; "
-            f"set-option -t {name} set-titles-string '#T' \\; "
+            f"set-option -t {name} set-titles-string '#S' \\; "
             f"set-option -t {name} status off \\; attach -t {name}")
 
 
-def warp_run(cwd: str, command: str) -> str | None:
+def warp_run(cwd: str, command: str, wrap: bool = True) -> str | None:
     """Open a new Warp tab in *cwd* running *command*.
 
     Returns 'auto' (typed for you), 'paste' (tab opened, command on clipboard) or None.
     """
-    command = _in_tmux(cwd, command)
+    if wrap:
+        command = _in_tmux(cwd, command)
     full = f"cd {shlex.quote(cwd)} && {command}"
     esc = full.replace("\\", "\\\\").replace('"', '\\"')
     script = (

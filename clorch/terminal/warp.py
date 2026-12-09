@@ -261,17 +261,27 @@ def _goto(n: int) -> None:
 
 
 def focus_tab_by_titles(candidates: list[str], max_tabs: int = 9) -> bool:
-    """Cycle Warp tabs; stop on the one whose title matches a candidate."""
+    """Cycle Warp tabs (two attempts); stop on the tab whose title matches."""
+    return _focus_once(candidates, max_tabs) or _focus_once(candidates, max_tabs)
+
+
+def _focus_once(candidates: list[str], max_tabs: int = 9) -> bool:
     import time
     if not candidates:
         return False
     _run_applescript('tell application "Warp" to activate')
-    time.sleep(0.15)
+    time.sleep(0.4)
     origin = _norm(_title())
+    prev = origin
     for n in range(1, max_tabs + 1):
         _goto(n)
-        time.sleep(0.2)
-        t = _norm(_title())
+        t = prev
+        for _ in range(5):  # wait for Warp to update the window title
+            time.sleep(0.12)
+            t = _norm(_title())
+            if t != prev:
+                break
+        prev = t
         if t and any(t.startswith(c[:25]) or c.startswith(t[:25]) for c in candidates):
             return True
     # not found: go back to where we started

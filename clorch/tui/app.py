@@ -1011,8 +1011,24 @@ class OrchestratorApp(App):
         )
 
     def _focus_warp_agent(self, agent, name: str) -> bool:
+        import subprocess as _sp
+        import time
         from clorch.terminal.warp import focus_tab_by_titles, session_title_candidates
 
+        sess = agent.tmux_session or ""
+        if sess.startswith("cl-"):
+            # Make the Warp tab title exactly the tmux session name, then find it.
+            _sp.run(["tmux", "set-option", "-t", sess, "set-titles", "on"], capture_output=True)
+            _sp.run(["tmux", "set-option", "-t", sess, "set-titles-string", "#S"], capture_output=True)
+            _sp.run(["tmux", "refresh-client", "-S"], capture_output=True)
+            time.sleep(0.4)
+            if focus_tab_by_titles([sess.lower()]):
+                return True
+            # No tab is showing it (closed/detached): open a new Warp tab attached to it.
+            if _sp.run(["tmux", "has-session", "-t", sess], capture_output=True).returncode == 0:
+                from clorch.extras import warp_run
+                return warp_run(agent.cwd or ".", f"tmux attach -t {sess}", wrap=False) is not None
+            return False
         return focus_tab_by_titles(session_title_candidates(agent.session_id))
 
     def _type_into(self, agent: AgentState, text: str) -> str | None:
