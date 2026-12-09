@@ -1050,7 +1050,9 @@ class OrchestratorApp(App):
                 esc = text.replace("\\", "\\\\").replace('"', '\\"')
                 r = _sp.run(["osascript", "-e",
                              'tell application "System Events" to tell process "Warp" to '
-                             f'(keystroke "{esc}" & return)'], capture_output=True, timeout=8)
+                             f'(keystroke "{esc}")', "-e", "delay 0.4",
+                             "-e", 'tell application "System Events" to tell process "Warp" to key code 36'],
+                            capture_output=True, timeout=10)
                 if r.returncode == 0:
                     return "warp"
         return None
