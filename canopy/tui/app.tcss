@@ -133,3 +133,15 @@ Screen {
 .event-new {
     text-style: bold;
 }
+
+
+/* -- Responsive: classes set on the Screen from the terminal size (see _apply_responsive) -- */
+
+Screen.-narrow #right-panel { display: none; }
+Screen.-narrow.-detail #right-panel { display: block; width: 1fr; }
+Screen.-narrow.-detail #list-pane { display: none; }
+Screen.-short #settings-panel { display: none; }
+Screen.-short #telemetry-panel { display: none; }
+Screen.-tight #detail-panel { display: none; }
+Screen.-tight #header-bar { padding: 0 1; min-height: 1; }
+Screen.-tiny #header-bar { display: none; }

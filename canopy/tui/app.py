@@ -409,7 +409,24 @@ class OrchestratorApp(App):
         yield QuestionDock(self._type_into, id="question-dock")
         yield ContextFooter(id="context-footer")
 
+    def on_resize(self, event) -> None:
+        self._apply_responsive(event.size.width, event.size.height)
+
+    def _apply_responsive(self, width: int, height: int) -> None:
+        """Fit the layout to the terminal: drop panels as the window gets smaller."""
+        screen = self.screen
+        for cls, on in (
+            ("-narrow", width < 100),
+            ("-short", height < 34),
+            ("-tight", height < 26),
+            ("-tiny", height < 14 or width < 50),
+        ):
+            screen.set_class(on, cls)
+        if width >= 100:
+            screen.remove_class("-detail")
+
     def on_mount(self) -> None:
+        self._apply_responsive(self.size.width, self.size.height)
         self._refresh_timer = self.set_interval(0.5, self._poll_state)
         self._cleanup_timer = self.set_interval(30, self._run_cleanup)
         self._perm_check_timer = self.set_interval(5, self._check_stale_permissions)
@@ -2060,6 +2077,9 @@ class OrchestratorApp(App):
 
     def action_toggle_detail(self) -> None:
         """Cycle right panel: normal -> expanded -> hidden -> normal."""
+        if self.screen.has_class("-narrow"):   # too narrow for two columns: swap list and detail
+            self.screen.toggle_class("-detail")
+            return
         panel = self.query_one("#right-panel", Vertical)
 
         if self._detail_mode == "normal":
