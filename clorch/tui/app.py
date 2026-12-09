@@ -1173,7 +1173,8 @@ class OrchestratorApp(App):
             if shown:
                 from clorch.features import focus_stage
                 focus_stage()
-            self.notify(f"{name}: " + ("on the stage" if shown else "resumed in the workspace"))
+            self.notify(f"{name}: " + ("on the stage" if shown else "resumed in the workspace")
+                        + " (the old VS Code/Warp copy was closed; its 'exited 143' is expected)")
         else:
             self.notify(f"Could not start {name} in the workspace", severity="error")
 
