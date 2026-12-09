@@ -294,6 +294,10 @@ def focus_stage() -> bool:
 def install_keys(exe: str) -> None:
     """Root key bindings (only active inside the workspace session)."""
     guard = "#{==:#{session_name}," + WORKSPACE + "}"
+    # Ctrl+Space: toggle between dashboard and stage (thumb + pinky, no fn key)
+    _tm("bind-key", "-n", "C-Space", "if-shell", "-F", guard,
+        f"if-shell -F '#{{@canopy_dash}}' 'select-pane -R' \"run-shell -b '{exe} stage dash'\"",
+        "send-keys C-Space")
     for key, sub in (("F2", "dash"), ("C-\\", "dash"), ("F3", "prev"), ("F4", "next"), ("F5", "stage")):
         _tm("bind-key", "-n", key, "if-shell", "-F", guard,
             f"run-shell -b '{exe} stage {sub}'", f"send-keys {key}" if key.startswith("F") else "send-keys C-\\")

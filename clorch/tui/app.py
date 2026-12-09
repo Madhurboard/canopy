@@ -182,7 +182,7 @@ class HelpScreen(ModalScreen[None]):
                      ("\u2192", "Show agent on the stage (right pane)"),
                      ("A", "Move ALL agents into the workspace (instant switching)"),
                      ("Tab", "Focus the stage pane"),
-                     ("F2", "From the stage: back to dashboard (also Ctrl+\\)"),
+                     ("Ctrl+Space", "Toggle dashboard \u2194 stage (also F2 / Ctrl+\\)"),
                      ("F3/F4", "From the stage: previous / next agent")):
             text.append(f"  [{k}]", style=f"bold {CYAN}")
             text.append(f"       {d}\n")
@@ -979,8 +979,9 @@ class OrchestratorApp(App):
             pane = spawn_window(cwd, command)
             if pane:
                 self._spawned_ws = True
-                from clorch.features import stage_pane
-                stage_pane(pane)
+                from clorch.features import focus_stage, stage_pane
+                if stage_pane(pane):
+                    focus_stage()
                 self._warp_paste_hint = False
                 return True
         res = warp_run(cwd, command)
@@ -1169,6 +1170,9 @@ class OrchestratorApp(App):
         pane = existing or spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
         if pane:
             shown = stage and stage_pane(pane)
+            if shown:
+                from clorch.features import focus_stage
+                focus_stage()
             self.notify(f"{name}: " + ("on the stage" if shown else "resumed in the workspace"))
         else:
             self.notify(f"Could not start {name} in the workspace", severity="error")
@@ -1368,7 +1372,9 @@ class OrchestratorApp(App):
         pane = find_pane_id(agent)
         if pane:
             if stage_pane(pane):
-                self.notify(f"{name} \u2192 stage (click the right pane to type)")
+                from clorch.features import focus_stage
+                focus_stage()
+                self.notify(f"{name} \u2192 stage")
             else:
                 self.notify("Run the dashboard via `canopy` to use the stage", severity="warning")
             return
