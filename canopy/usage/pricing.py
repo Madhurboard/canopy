@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 # Pricing per 1M tokens: (input, cache_write_5m, cache_read, output)
-# Source: https://docs.anthropic.com/en/docs/about-claude/pricing
+# Sources: Anthropic, OpenAI, and Google AI pricing
 MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     # Opus 4.5 / 4.6
     "opus-4-5": (5.0, 6.25, 0.50, 25.0),
@@ -18,6 +18,17 @@ MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "haiku-4-5": (1.0, 1.25, 0.10, 5.0),
     # Haiku 3.5 (legacy)
     "haiku-3-5": (0.80, 1.00, 0.08, 4.0),
+    # OpenAI / Copilot models
+    "gpt-5": (1.25, 1.25, 0.125, 10.0),
+    "gpt-4.1": (2.0, 2.0, 0.50, 8.0),
+    "gpt-4o": (2.50, 2.50, 1.25, 10.0),
+    "o3": (2.0, 2.0, 0.50, 8.0),
+    "o4-mini": (1.10, 1.10, 0.275, 4.40),
+    # Google Gemini / Antigravity models
+    "gemini-2.5-pro": (1.25, 1.25, 0.31, 10.0),
+    "gemini-2.5-flash": (0.30, 0.30, 0.075, 2.50),
+    "gemini-3": (1.25, 1.25, 0.31, 10.0),
+    "gemini-4": (1.25, 1.25, 0.31, 10.0),
 }
 
 # Fallback tiers for family-only matches (no version)
@@ -29,8 +40,8 @@ _FAMILY_FALLBACK: dict[str, str] = {
 # Default fallback for completely unknown models
 _DEFAULT_TIER = "sonnet"
 
-# Pattern: claude-{family}-{major}-{minor}  e.g. claude-opus-4-6
-_MODEL_RE = re.compile(r"(opus|sonnet|haiku)[- ]*(\d+)[- ]*(\d+)?", re.IGNORECASE)
+# Pattern: claude-{family}-{major}-{minor}  e.g. claude-opus-4-6 or claude-opus-4.6
+_MODEL_RE = re.compile(r"(opus|sonnet|haiku)[- ]*(\d+)[- .]*(\d+)?", re.IGNORECASE)
 
 
 def _resolve_pricing(model: str) -> tuple[float, float, float, float]:

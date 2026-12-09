@@ -211,11 +211,15 @@ def pane_session(pane_id: str) -> str:
     return ""
 
 
-def spawn_window(cwd: str, command: str) -> str:
+def spawn_window(cwd: str, command: str, env: dict[str, str] | None = None) -> str:
     """Start *command* in a new background window of the workspace. Returns pane id."""
     name = (Path(cwd).name or "claude")[:20]
-    r = _tm("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{WORKSPACE}:", "-n", name,
-            "-c", cwd, command)
+    args = ["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{WORKSPACE}:", "-n", name, "-c", cwd]
+    for k, v in (env or {}).items():
+        if v:
+            args += ["-e", f"{k}={v}"]
+    args.append(command)
+    r = _tm(*args)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -303,6 +307,41 @@ def install_keys(exe: str) -> None:
             f"run-shell -b '{exe} stage {sub}'", f"send-keys {key}" if key.startswith("F") else "send-keys C-\\")
 
 
+def ensure_workspace_auto_resize() -> None:
+    """Keep the workspace session and its windows sized to the active terminal."""
+    if not shutil.which("tmux") or _tm("has-session", "-t", WORKSPACE).returncode != 0:
+        return
+    _tm("set-option", "-t", WORKSPACE, "window-size", "latest")
+    _tm("set-window-option", "-t", WORKSPACE, "aggressive-resize", "on")
+    # Unset any per-window `window-size manual` lock (which leaves dotted dead space).
+    # Note: do NOT call `resize-window -A` afterwards, as tmux flips window-size back to `manual`.
+    r = _tm("list-windows", "-t", WORKSPACE, "-F", "#{window_id}\t#{window-size}")
+    for ln in r.stdout.splitlines():
+        wid, _, wsize = ln.partition("\t")
+        if wid and wsize == "manual":
+            _tm("set-window-option", "-t", wid, "-u", "window-size")
+    # Re-apply automatically whenever the terminal window resizes or reattaches.
+    resize_hook = (
+        f"set-option -t {WORKSPACE} window-size latest ; "
+        f"set-window-option -t {WORKSPACE}:dash -u window-size"
+    )
+    _tm("set-hook", "-t", WORKSPACE, "client-resized", resize_hook)
+    _tm("set-hook", "-t", WORKSPACE, "client-attached", resize_hook)
+
+
+def detach_workspace_if_dash() -> bool:
+    """Detach the Canopy tmux client if running as the workspace dashboard."""
+    if not os.environ.get("TMUX") or not shutil.which("tmux"):
+        return False
+    is_dash = os.environ.get("CANOPY_INNER") == "1"
+    if not is_dash:
+        r = _tm("display-message", "-p", "#{session_name}\t#{@canopy_dash}")
+        is_dash = r.returncode == 0 and r.stdout.strip() == f"{WORKSPACE}\t1"
+    if not is_dash:
+        return False
+    return _tm("detach-client", "-s", WORKSPACE).returncode == 0
+
+
 def bootstrap_workspace(inner_cmd: str) -> None:
     """Create (if needed) and attach the canopy workspace session. Does not return."""
     if _tm("has-session", "-t", WORKSPACE).returncode != 0:
@@ -325,5 +364,185 @@ def bootstrap_workspace(inner_cmd: str) -> None:
                     "-l", "42%", f"CANOPY_INNER=1 {inner_cmd}")
             if r.returncode == 0:
                 _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_dash", "1")
+    ensure_workspace_auto_resize()
     install_keys(inner_cmd)
     os.execvp("tmux", ["tmux", "attach", "-t", WORKSPACE])
+
+
+# ---------------------------------------------------------------------------
+# Git diff stats (cached) & Team Presets
+# ---------------------------------------------------------------------------
+import re as _re
+import time as _time
+
+_GIT_DIFF_CACHE: dict[str, tuple[float, tuple[int, int, list[str]]]] = {}
+_GIT_DIFF_TTL = 5.0
+_INS_RE = _re.compile(r"(\d+)\s+insertion")
+_DEL_RE = _re.compile(r"(\d+)\s+deletion")
+
+
+def git_diff_summary(cwd: str) -> tuple[int, int, list[str]]:
+    """Return ``(insertions, deletions, dirty_files)`` for *cwd* (cached 5s)."""
+    if not cwd or not Path(cwd).is_dir():
+        return 0, 0, []
+    now = _time.monotonic()
+    cached = _GIT_DIFF_CACHE.get(cwd)
+    if cached and (now - cached[0]) < _GIT_DIFF_TTL:
+        return cached[1]
+
+    ins = dels = 0
+    files: list[str] = []
+    try:
+        st = subprocess.run(
+            ["git", "-C", cwd, "status", "--porcelain"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if st.returncode == 0:
+            for ln in st.stdout.splitlines():
+                if len(ln) > 3:
+                    files.append(ln[3:].strip())
+        df = subprocess.run(
+            ["git", "-C", cwd, "diff", "--shortstat", "HEAD"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if df.returncode != 0:
+            df = subprocess.run(
+                ["git", "-C", cwd, "diff", "--shortstat"],
+                capture_output=True, text=True, timeout=2,
+            )
+        if df.returncode == 0 and df.stdout:
+            m_i = _INS_RE.search(df.stdout)
+            m_d = _DEL_RE.search(df.stdout)
+            if m_i:
+                ins = int(m_i.group(1))
+            if m_d:
+                dels = int(m_d.group(1))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    res = (ins, dels, files)
+    _GIT_DIFF_CACHE[cwd] = (now, res)
+    return res
+
+
+PRESETS_PATH = Path.home() / ".config" / "canopy" / "presets.yaml"
+
+DEFAULT_PRESETS: dict[str, list[dict]] = {
+    "duo": [
+        {"agent": "claude", "worktree": True, "name": "claude-wt"},
+        {"agent": "copilot", "worktree": True, "name": "copilot-wt"},
+    ],
+    "trio": [
+        {"agent": "claude", "worktree": True, "name": "claude-wt"},
+        {"agent": "copilot", "worktree": True, "name": "copilot-wt"},
+        {"agent": "antigravity", "worktree": True, "name": "agy-wt"},
+    ],
+    "pair": [
+        {"agent": "claude", "worktree": False},
+        {"agent": "copilot", "worktree": False},
+    ],
+}
+
+
+def load_presets() -> dict[str, list[dict]]:
+    """Load team presets from ``~/.config/canopy/presets.yaml``, merged with defaults."""
+    presets = {k: list(v) for k, v in DEFAULT_PRESETS.items()}
+    if not PRESETS_PATH.is_file():
+        return presets
+    try:
+        import yaml
+        raw = yaml.safe_load(PRESETS_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for name, members in raw.items():
+                if isinstance(members, list) and members:
+                    presets[str(name)] = [m for m in members if isinstance(m, dict)]
+    except Exception:
+        pass
+    return presets
+
+
+def create_worktree_dir(base_dir: str, suffix: str) -> str:
+    """Create a fresh git worktree under ``../<repo>-<suffix>`` if *base_dir* is a git repo.
+
+    Returns the worktree path, or *base_dir* if not a git repo / creation fails.
+    """
+    base = Path(base_dir)
+    if not base.is_dir():
+        return base_dir
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(base), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=3,
+        )
+        if r.returncode != 0:
+            return base_dir
+        root = Path(r.stdout.strip())
+        safe = _re.sub(r"[^a-zA-Z0-9_-]", "-", suffix)[:24] or "wt"
+        stamp = _time.strftime("%H%M%S")
+        branch = f"canopy/{safe}-{stamp}"
+        wt_path = root.parent / f"{root.name}-{safe}-{stamp}"
+        add = subprocess.run(
+            ["git", "-C", str(root), "worktree", "add", "-b", branch, str(wt_path)],
+            capture_output=True, text=True, timeout=10,
+        )
+        if add.returncode == 0 and wt_path.is_dir():
+            return str(wt_path)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return base_dir
+
+
+def spawn_preset(name: str, base_dir: str) -> tuple[bool, str]:
+    """Spawn all agents in preset *name* inside *base_dir*."""
+    from canopy.agents import kind, launch_command
+    from canopy.collab import init_dir
+
+    presets = load_presets()
+    members = presets.get(name)
+    if not members:
+        return False, f"Unknown preset: {name}"
+    base = Path(base_dir).expanduser().resolve()
+    if not base.is_dir():
+        return False, f"Not a directory: {base_dir}"
+
+    # Ensure collab instructions are present so the team can coordinate
+    init_dir(base)
+
+    started: list[str] = []
+    skipped: list[str] = []
+    in_ws = workspace_exists()
+    for idx, member in enumerate(members):
+        key = str(member.get("agent", "claude")).lower()
+        cmd = launch_command(key)
+        if not cmd:
+            skipped.append(kind(key).label)
+            continue
+        target_dir = str(base)
+        if member.get("worktree"):
+            wt_label = str(member.get("name") or f"{key}-{idx + 1}")
+            target_dir = create_worktree_dir(str(base), wt_label)
+        if in_ws:
+            pane = spawn_window(target_dir, cmd)
+            if pane:
+                started.append(f"{kind(key).label} ({Path(target_dir).name})")
+                if idx == 0:
+                    stage_pane(pane)
+            else:
+                skipped.append(kind(key).label)
+        else:
+            try:
+                from canopy.extras import _in_tmux
+                from canopy.terminal.detect import get_backend
+                if get_backend().open_tab(f"cd {shlex.quote(target_dir)} && {_in_tmux(target_dir, cmd)}"):
+                    started.append(f"{kind(key).label} ({Path(target_dir).name})")
+                else:
+                    skipped.append(kind(key).label)
+            except Exception:
+                skipped.append(kind(key).label)
+
+    if not started:
+        return False, f"Could not start any agents (skipped: {', '.join(skipped)})"
+    msg = f"Preset '{name}': started {len(started)} ({', '.join(started)})"
+    if skipped:
+        msg += f"; skipped: {', '.join(skipped)}"
+    return True, msg

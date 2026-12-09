@@ -9,7 +9,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from canopy.constants import ACTIVITY_HISTORY_LEN, ATTENTION_STATUSES, AgentStatus, SubAgentStatus
+from canopy.constants import (
+    ACTIVITY_HISTORY_LEN,
+    AGENT_ICONS,
+    ATTENTION_STATUSES,
+    AgentStatus,
+    SubAgentStatus,
+)
 
 SUBAGENT_RETENTION_SECONDS = 300
 
@@ -88,6 +94,8 @@ class AgentState:
     orig_name: str = ""
     # Which CLI produced this session: "claude" | "copilot" | "antigravity"
     agent: str = "claude"
+    # Parent session_id when spawned by another agent via `canopy spawn`
+    parent_id: str = ""
     # Not running: remembered from an earlier run (see canopy.registry); resume with →
     ended: bool = False
 
@@ -110,6 +118,11 @@ class AgentState:
     @property
     def agent_label(self) -> str:
         return {"copilot": "COPILOT", "antigravity": "AGY"}.get(self.agent, "")
+
+    @property
+    def agent_icon(self) -> tuple[str, str, str]:
+        """Return (glyph, label, hex_color) for this agent kind."""
+        return AGENT_ICONS.get(self.agent, AGENT_ICONS["claude"])
 
     @property
     def subagent_count(self) -> int:
@@ -218,6 +231,7 @@ class AgentState:
             tool_request_summary=data.get("tool_request_summary"),
             question=data.get("question") if isinstance(data.get("question"), dict) else None,
             agent=data.get("agent") or "claude",
+            parent_id=data.get("parent_id", ""),
         )
 
 

@@ -80,9 +80,11 @@ class AgentDetail(Static):
         """Render PERM request detail with syntax highlighting."""
         text = Text()
 
-        # Header: [!] PERM  project_name  session_name  ToolName
+        # Header: [!] PERM  <badge> project_name  session_name  ToolName
+        icon_glyph, _, icon_color = agent.agent_icon
         text.append("[!] PERM", style=f"bold {RED}")
         text.append("  ", style="dim")
+        text.append(f"{icon_glyph} ", style=f"bold {icon_color}")
         text.append(agent.project_name or agent.session_id[:12], style="bold white")
         if agent.session_name:
             text.append(f"  {agent.session_name[:40]}", style="dim italic")
@@ -122,6 +124,8 @@ class AgentDetail(Static):
         text = Text()
 
         # Project name + session name
+        icon_glyph, _, icon_color = agent.agent_icon
+        text.append(f"{icon_glyph} ", style=f"bold {icon_color}")
         text.append(agent.project_name or agent.session_id[:12], style="bold white")
         if agent.session_name:
             text.append(f"  {agent.session_name[:60]}", style="dim italic")
@@ -152,8 +156,26 @@ class AgentDetail(Static):
         if agent.git_branch:
             text.append(f"{'Git':<{_LABEL_W}s}", style=f"dim {GREY}")
             text.append(agent.git_branch, style=f"bold {CYAN}")
-            if agent.git_dirty_count > 0:
-                text.append(f" ({agent.git_dirty_count} dirty)", style=f"bold {YELLOW}")
+            ins, dels, dirty_files = (0, 0, [])
+            if agent.cwd and not agent.ended:
+                from canopy.features import git_diff_summary
+                ins, dels, dirty_files = git_diff_summary(agent.cwd)
+            dirty_n = len(dirty_files) or agent.git_dirty_count
+            if dirty_n > 0 or ins or dels:
+                text.append(f" ({dirty_n} dirty", style=f"bold {YELLOW}")
+                if ins or dels:
+                    text.append("  ", style="dim")
+                    if ins:
+                        text.append(f"+{ins}", style=f"bold {GREEN}")
+                    if ins and dels:
+                        text.append(" ", style="dim")
+                    if dels:
+                        text.append(f"-{dels}", style=f"bold {RED}")
+                text.append(")", style=f"bold {YELLOW}")
+                if dirty_files:
+                    sample = ", ".join(dirty_files[:3])
+                    more = f" +{len(dirty_files) - 3}" if len(dirty_files) > 3 else ""
+                    text.append(f"  {sample}{more}", style="dim")
             else:
                 text.append(" \u2713", style=f"dim {GREEN}")
             text.append("\n")

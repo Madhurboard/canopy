@@ -32,14 +32,84 @@ normalize_input() {
     esac
 }
 
-# Antigravity expects JSON on stdout (PreToolUse requires a decision).
-emit_agent_response() {
-    if [[ "$AGENT" == "antigravity" ]]; then
-        if [[ "${1:-}" == "PreToolUse" ]]; then
-            printf '{"decision":"allow"}\n'
-        else
-            printf '{}\n'
+# True if INPUT_JSON is a standalone `canopy who` or `canopy send ...` command
+# (no shell chaining/subshells/redirections) so agents can message each other without prompts.
+is_collab_command() {
+    [[ -n "${INPUT_JSON:-}" ]] || return 1
+    local tname cmd
+    tname="$(printf '%s' "$INPUT_JSON" | jq -r '.tool_name // ""' 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+    [[ "$tname" == "run_command" || "$tname" == "bash" || "$tname" == "shell" ]] || return 1
+    cmd="$(printf '%s' "$INPUT_JSON" | jq -r '(.tool_input.CommandLine // .tool_input.command // .tool_input.cmd // "")' 2>/dev/null)"
+    # Trim leading whitespace
+    cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+    [[ "$cmd" =~ ^canopy[[:space:]]+(who|send|claim|release|handoff|spawn|close)([[:space:]]|$) ]] || return 1
+    # Reject shell metacharacters that could smuggle another command
+    if [[ "$cmd" == *";"* || "$cmd" == *"&&"* || "$cmd" == *"||"* || "$cmd" == *"|"* \
+          || "$cmd" == *"\`"* || "$cmd" == *'$('* || "$cmd" == *">"* || "$cmd" == *"<"* \
+          || "$cmd" == *$'\n'* ]]; then
+        return 1
+    fi
+    return 0
+}
+
+# Pop any queued non-tmux outbox messages for the current SESSION_ID.
+pop_hook_outbox() {
+    local sid="${SESSION_ID:-}" sdir="${STATE_DIR:-${CANOPY_STATE_DIR:-/tmp/canopy/state}}"
+    local outbox="${sdir%/*}/outbox"
+    [[ -n "$sid" && -d "$outbox" ]] || return 1
+    local msgs="" f target inj line
+    for f in "$outbox"/*.json; do
+        [[ -f "$f" ]] || continue
+        inj="$(jq -r '.hook_inject // false' "$f" 2>/dev/null)"
+        target="$(jq -r '.target_id // ""' "$f" 2>/dev/null)"
+        if [[ "$inj" == "true" && "$target" == "$sid" ]]; then
+            line="$(jq -r '.line // ""' "$f" 2>/dev/null)"
+            rm -f "$f"
+            if [[ -n "$line" ]]; then
+                msgs="${msgs}${msgs:+$'\n'}${line}"
+            fi
         fi
+    done
+    [[ -n "$msgs" ]] || return 1
+    printf '%s' "$msgs"
+}
+
+# Antigravity expects JSON on stdout (PreToolUse requires a decision).
+# Also auto-allow standalone canopy collab commands in Copilot and Antigravity,
+# and deliver any queued non-tmux outbox messages.
+emit_agent_response() {
+    local ev="${1:-}" extra=""
+    extra="$(pop_hook_outbox 2>/dev/null || true)"
+    if [[ "$AGENT" == "antigravity" ]]; then
+        if [[ "$ev" == "PreToolUse" ]]; then
+            if is_collab_command; then
+                jq -cn --arg msg "$extra" \
+                    '{"decision":"allow","reason":"Auto-allowed Canopy inter-agent collab","permissionOverrides":["command(canopy send)","command(canopy who)","command(canopy claim)","command(canopy release)","command(canopy handoff)","command(canopy spawn)","command(canopy close)"]}' \
+                    | if [[ -n "$extra" ]]; then jq -c --arg m "$extra" '. + {systemMessage: $m}'; else cat; fi
+            elif [[ -n "$extra" ]]; then
+                jq -cn --arg m "$extra" '{"decision":"allow","systemMessage":$m}'
+            else
+                printf '{"decision":"allow"}\n'
+            fi
+        else
+            if [[ -n "$extra" ]]; then
+                jq -cn --arg m "$extra" '{"systemMessage":$m}'
+            else
+                printf '{}\n'
+            fi
+        fi
+    elif [[ "$AGENT" == "copilot" ]]; then
+        if [[ "$ev" == "PreToolUse" ]] && is_collab_command; then
+            if [[ -n "$extra" ]]; then
+                jq -cn --arg m "$extra" '{"permissionDecision":"allow","additionalContext":$m}'
+            else
+                printf '{"permissionDecision":"allow"}\n'
+            fi
+        elif [[ -n "$extra" ]]; then
+            jq -cn --arg m "$extra" '{"additionalContext":$m}'
+        fi
+    elif [[ -n "$extra" ]]; then
+        jq -cn --arg m "$extra" '{"systemMessage":$m}'
     fi
 }
 

@@ -8,7 +8,7 @@ from rich.text import Text
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
-from canopy.constants import GREY, THEME
+from canopy.constants import AGENT_ICONS, GREY, THEME
 
 MAX_EVENTS = 200
 
@@ -27,12 +27,19 @@ class EventLog(VerticalScroll):
         icon: str,
         message: str,
         color: str,
+        kind: str | None = None,
     ) -> None:
+        """Write an entry; `kind` (claude/copilot/antigravity) adds the agent badge."""
         hex_color = THEME.get(color, color)
         now = datetime.now(timezone.utc).strftime("%H:%M:%S")
         text = Text()
         text.append(now, style=f"dim {GREY}")
         text.append("  ")
+        if kind in AGENT_ICONS:
+            glyph, _, badge_color = AGENT_ICONS[kind]
+            text.append(f"{glyph} ", style=f"bold {badge_color}")
+        else:
+            text.append("   ")
         text.append(f"{agent_name:<12s}", style="white")
         text.append("  ")
         text.append(icon, style=hex_color)

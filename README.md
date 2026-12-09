@@ -82,8 +82,6 @@ canopy                           # start the dashboard
 
 Update later with `pipx upgrade canopy-tui` (or re-run the one-liner). Without pipx: `pip install --user git+https://github.com/Madhurboard/canopy.git`.
 
-This installs two identical commands: `canopy` and `canopy`.
-
 ### 1. Install the hooks
 
 Canopy learns about sessions through Claude Code hooks.
@@ -107,7 +105,7 @@ canopy uninstall --agent copilot                  # removes only Canopy's hooks
 - Antigravity: adds a `canopy` entry to `~/.gemini/config/hooks.json` (your other hooks are kept, with a backup). It has no permission/notification event, so you get WORK/IDLE/ERR but no `PERM`/`WAIT`. `→` resumes the conversation in the workspace with `agy --app_data_dir=antigravity --conversation <id>`; the app/IDE's own `agy --hub` process is left running (it serves every conversation), so the original panel stays open.
 - **Quota per agent:** the header shows one line per agent. Claude's 5-hour/weekly limits as before; **AGY** shows your Antigravity 5-hour and weekly quota (from `agy usage`, no setup); **COPILOT** shows premium requests used this month, but only if you set `CANOPY_COPILOT_TOKEN` to a GitHub token (Canopy never searches your keychain or other tools' files for one).
 - **Compact:** `C` sends `/compact` to the selected agent (Claude, Copilot CLI or Antigravity) when it runs in tmux / the workspace; otherwise the command is copied to your clipboard.
-- Cost and context % are still Claude-only. Approve/deny keys (`y`/`n`) rely on tmux and are not verified for these agents.
+- **Cost & context %:** Claude Code (from `~/.claude/projects/**/*.jsonl`) and Copilot CLI (from `~/.copilot/session-state/<id>/events.jsonl`, including exact `totalNanoAiu` cost and context %) both show `COST` and `CTX` in the dashboard. Antigravity cost/context % are not yet exposed by `agy`. Approve/deny keys (`y`/`n`) rely on tmux and are not verified for non-Claude agents.
 
 ### 2. (Optional) Show your plan limits
 
@@ -139,8 +137,11 @@ Press `?` in the app for the full list. The essentials:
 | `!` | YOLO mode (auto-approve) |
 | `T` | New session: pick Claude / Copilot / Antigravity (`c`/`p`/`a` or arrows + Enter), then the folder |
 | `B` | New session on a fresh git worktree (same agent picker) |
+| `P` | Spawn a multi-agent team preset (`~/.config/canopy/presets.yaml`, or built-in `duo`/`trio`/`pair`) |
+| `/` | Filter agents by project, branch, status, tool, or kind (`Esc` clears) |
 | `Q` | Question stack: every agent asking you something, answer inline (pops up on its own) |
 | `M` | Message the selected agent |
+| `L` | Collab threads & active file claims (`r` refreshes) |
 | `C` | Send `/compact` |
 | `E` | Nickname the agent (`-` clears) |
 | `G` | Group by terminal / folder |
@@ -159,10 +160,10 @@ Press `?` in the app for the full list. The essentials:
 | `CANOPY_STUCK_SECS=300` | Seconds of silence before `STUCK` |
 | `CANOPY_LOOP_ERRORS=3` | Errors within 3 min before `LOOP?` |
 | `CANOPY_CTX_ALERT=80` | Context % that triggers the alert |
-| `CANOPY_NO_TMUX=1` | Run the plain dashboard without opening the `canopy` tmux workspace |
-| `CANOPY_NO_TMUX=1` | Don't wrap spawned sessions in tmux |
+| `CANOPY_NO_TMUX=1` | Run the plain dashboard without opening the `canopy` tmux workspace (and don't wrap spawned sessions in tmux) |
 | `~/.config/canopy/rules.yaml` | Auto-approve / deny rules (upstream feature) |
-| `~/.config/canopy/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
+| `~/.config/canopy/presets.yaml` | Custom multi-agent team presets (`P` / `canopy preset`) |
+| `~/.config/canopy/names.json`, `budgets.json`, `ledger.json`, `limits_history.json`, `claims.json` | Canopy's own state (nicknames, budgets, cost history, limit samples, file claims) |
 
 ## Sessions survive restarts
 
@@ -197,17 +198,26 @@ Running `canopy` (outside tmux) creates and attaches a tmux session called `cano
 
 ## Agents working together
 
-Claude, Copilot and Antigravity can share a directory and message each other through Canopy. Each agent just runs a shell command:
+Claude, Copilot and Antigravity can share a directory, spawn each other, claim files, and message each other through Canopy:
 
 ```bash
 canopy collab --global          # once: every agent remembers this in every project (~/.claude, ~/.copilot, ~/.gemini)
 canopy collab .                 # or per project only (CLAUDE.md / AGENTS.md / GEMINI.md)
 canopy who                      # an agent lists who else is running
 canopy send copilot "please write tests for api/users.py"
-canopy send 1a7703a2 "done, see api/users.py"      # by session id (the message tells the receiver how to reply)
+canopy send --all "splitting work: claude owns api/"
+canopy claim api/users.py       # claim file/directory (rejects overlaps with other agents)
+canopy release api/users.py     # release a claim (or --all)
+canopy handoff copilot --summary "take over api/" --files api/users.py
+canopy spawn copilot --worktree --prompt "write tests" --oneshot
+canopy close copilot            # cleanly close a spawned child (/exit, or --force)
+canopy preset duo               # spawn a multi-agent team preset in one command
 ```
 
-The message arrives in the target's terminal as `[canopy msg from claude:1a7703a2@proj] ...` and shows up in the dashboard's Events panel. Safety: Canopy never types into an agent that is waiting on a permission prompt or question, limits each pair to 20 messages per 10 minutes (`CANOPY_MSG_LIMIT`), and the target must be running in tmux (start agents with `T`).
+- **Collab thread view (`L`)**: Inspect full `from -> to` message threads and active file claims in the dashboard.
+- **Child session tree**: Agents spawned via `canopy spawn` track `parent_id` and nest directly under their parent (`├─` / `└─`) in the Agents list.
+- **Conflict detection (`CNFLT`)**: If two live agents modify the same file or touch another agent's claimed path, both rows show a `CNFLT` badge.
+- **Delivery & safety**: Tmux agents receive messages immediately (`[canopy msg from ...]`); non-tmux agents receive queued outbox messages on their next hook turn. Canopy never types into an agent waiting on a permission prompt or question, and rate-limits each pair to 20 messages per 10 minutes (`CANOPY_MSG_LIMIT`).
 
 ## Limitations
 

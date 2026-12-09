@@ -6,7 +6,12 @@ from collections import deque
 from datetime import date, datetime, timezone
 
 from canopy.usage.models import SessionUsage, UsageSummary
-from canopy.usage.parser import iter_today_jsonl_files, parse_session_usage
+from canopy.usage.parser import (
+    iter_today_copilot_files,
+    iter_today_jsonl_files,
+    parse_copilot_usage,
+    parse_session_usage,
+)
 from canopy.usage.pricing import calculate_cost
 
 
@@ -62,7 +67,8 @@ class UsageTracker:
                 if not path.exists():
                     continue
                 offset = self._offsets.get(path_str, 0)
-                usage, new_offset = parse_session_usage(path, since=today_start, byte_offset=offset)
+                parser_fn = parse_copilot_usage if path.name == "events.jsonl" else parse_session_usage
+                usage, new_offset = parser_fn(path, since=today_start, byte_offset=offset)
                 self._offsets[path_str] = new_offset
                 if usage:
                     self._merge_session(usage)
@@ -70,11 +76,12 @@ class UsageTracker:
         # Slow path: full scan of all today-modified JSONL files
         if now - self._last_full_scan >= self._full_scan_interval:
             self._last_full_scan = now
-            for path in iter_today_jsonl_files():
+            for path in iter_today_jsonl_files() + iter_today_copilot_files():
                 path_str = str(path)
                 if path_str in self._offsets:
                     continue  # already tracked incrementally
-                usage, new_offset = parse_session_usage(path, since=today_start)
+                parser_fn = parse_copilot_usage if path.name == "events.jsonl" else parse_session_usage
+                usage, new_offset = parser_fn(path, since=today_start)
                 self._offsets[path_str] = new_offset
                 if usage:
                     self._sessions[usage.session_id] = usage
@@ -97,6 +104,7 @@ class UsageTracker:
         else:
             existing.tokens += usage.tokens
             existing.message_count += usage.message_count
+            existing.direct_cost += usage.direct_cost
             if usage.model:
                 existing.model = usage.model
 
@@ -111,7 +119,7 @@ class UsageTracker:
 
         sessions: dict[str, SessionUsage] = {}
         for sid, su in self._sessions.items():
-            cost = calculate_cost(
+            cost = su.direct_cost if su.direct_cost > 0 else calculate_cost(
                 su.model,
                 input_tokens=su.tokens.input_tokens,
                 output_tokens=su.tokens.output_tokens,

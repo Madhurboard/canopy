@@ -21,7 +21,8 @@ Screen {
 /* -- Footer: docked bottom, no border -- */
 
 #context-footer {
-    height: 1;
+    height: auto;
+    max-height: 4;
     padding: 0 1;
     dock: bottom;
 }
@@ -142,6 +143,9 @@ Screen.-narrow.-detail #right-panel { display: block; width: 1fr; }
 Screen.-narrow.-detail #list-pane { display: none; }
 Screen.-short #settings-panel { display: none; }
 Screen.-short #telemetry-panel { display: none; }
+Screen.-short #context-footer { max-height: 2; }
 Screen.-tight #detail-panel { display: none; }
 Screen.-tight #header-bar { padding: 0 1; min-height: 1; }
+Screen.-tight #context-footer { max-height: 1; }
 Screen.-tiny #header-bar { display: none; }
+Screen.-tiny #context-footer { display: none; }

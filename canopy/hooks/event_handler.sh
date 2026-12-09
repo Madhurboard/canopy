@@ -145,8 +145,10 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
     --arg term_prog "${TERM_PROGRAM:-}" \
     --arg git_branch "$GIT_BRANCH" \
     --argjson git_dirty "${GIT_DIRTY:-0}" \
+    --arg parent_id "${CANOPY_PARENT_ID:-}" \
     '
     if .session_id == null or .session_id == "" then .session_id = $sid else . end |
+    if (.parent_id == null or .parent_id == "") and $parent_id != "" then .parent_id = $parent_id else . end |
     if (.cwd == null or .cwd == "") and $cwd != "" then .cwd = $cwd else . end |
     if (.project_name == null or .project_name == "") and $cwd != "" then .project_name = ($cwd | split("/") | last) else . end |
     if .started_at == null or .started_at == "" then .started_at = $now else . end |
@@ -214,6 +216,7 @@ case "$EVENT" in
             --arg term_prog "${TERM_PROGRAM:-}" \
             --arg git_branch "$GIT_BRANCH" \
             --argjson git_dirty "${GIT_DIRTY:-0}" \
+            --arg parent_id "${CANOPY_PARENT_ID:-}" \
             '{
                 session_id: $sid,
                 status: $status,
@@ -229,6 +232,7 @@ case "$EVENT" in
                 activity_history: [0,0,0,0,0,0,0,0,0,0],
                 pid: $pid,
                 agent: $agent,
+                parent_id: $parent_id,
                 tmux_window: $tmux_win,
                 tmux_pane: $tmux_pane,
                 tmux_session: $tmux_sess,

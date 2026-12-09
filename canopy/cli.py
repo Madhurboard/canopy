@@ -213,9 +213,76 @@ def _cmd_who(args: argparse.Namespace) -> None:
 
 
 def _cmd_send(args: argparse.Namespace) -> None:
-    from canopy.collab import send
+    from canopy.collab import send, send_all
 
-    ok, msg = send(args.to, " ".join(args.message), args.as_kind)
+    if args.all:
+        parts = ([args.to] if args.to else []) + list(args.message)
+        ok, msg = send_all(" ".join(parts), args.as_kind)
+    else:
+        if not args.to or not args.message:
+            print("usage: canopy send <to> <message...>", file=sys.stderr)
+            sys.exit(1)
+        ok, msg = send(args.to, " ".join(args.message), args.as_kind)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_claim(args: argparse.Namespace) -> None:
+    from canopy.collab import claim_paths, load_claims
+
+    if not args.paths:
+        claims = load_claims()
+        if not claims:
+            print("(no active claims)")
+            return
+        for p, info in claims.items():
+            print(f"{info.get('agent', '?')}:{str(info.get('session_id', ''))[:8]}  {p}")
+        return
+    ok, msg = claim_paths(args.paths, args.as_kind)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_release(args: argparse.Namespace) -> None:
+    from canopy.collab import release_paths
+
+    ok, msg = release_paths(args.paths, args.as_kind, release_all=args.all)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_handoff(args: argparse.Namespace) -> None:
+    from canopy.collab import handoff
+
+    ok, msg = handoff(args.to, args.summary, args.files, args.as_kind)
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_spawn(args: argparse.Namespace) -> None:
+    from canopy.collab import spawn_agent
+
+    ok, msg = spawn_agent(
+        args.agent,
+        directory=args.dir,
+        worktree=args.worktree,
+        prompt=args.prompt,
+        as_kind=args.as_kind,
+        oneshot=args.oneshot,
+    )
+    print(msg, file=sys.stdout if ok else sys.stderr)
+    if not ok:
+        sys.exit(1)
+
+
+def _cmd_close(args: argparse.Namespace) -> None:
+    from canopy.collab import close_agent
+
+    ok, msg = close_agent(args.target, force=args.force, as_kind=args.as_kind)
     print(msg, file=sys.stdout if ok else sys.stderr)
     if not ok:
         sys.exit(1)
@@ -228,6 +295,21 @@ def _cmd_collab(args: argparse.Namespace) -> None:
     for path in paths:
         print(f"Updated: {path}")
     print("Agents started from now on will know about `canopy who` / `canopy send`.")
+
+
+def _cmd_preset(args: argparse.Namespace) -> None:
+    from canopy.features import load_presets, spawn_preset
+
+    presets = load_presets()
+    if not args.name:
+        for name, members in presets.items():
+            desc = ", ".join(m.get("agent", "claude") + (" [wt]" if m.get("worktree") else "") for m in members)
+            print(f"{name:12s} {desc}")
+        return
+    ok, msg = spawn_preset(args.name, args.dir)
+    print(msg)
+    if not ok:
+        sys.exit(1)
 
 
 def main() -> None:
@@ -274,11 +356,45 @@ def main() -> None:
     p_who.set_defaults(func=_cmd_who)
 
     p_send = subparsers.add_parser("send", help="Send a message to another running agent")
-    p_send.add_argument("to", help="claude | copilot | agy | session id prefix | project name")
-    p_send.add_argument("message", nargs="+")
+    p_send.add_argument("to", nargs="?", default="", help="claude | copilot | agy | session id prefix | project name")
+    p_send.add_argument("message", nargs="*")
+    p_send.add_argument("--all", action="store_true", help="Broadcast message to all other running agents")
     p_send.add_argument("--as", dest="as_kind", default=None,
                         help="Which agent you are (only needed when it can't be detected)")
     p_send.set_defaults(func=_cmd_send)
+
+    p_claim = subparsers.add_parser("claim", help="Claim file/directory paths (or list active claims)")
+    p_claim.add_argument("paths", nargs="*")
+    p_claim.add_argument("--as", dest="as_kind", default=None)
+    p_claim.set_defaults(func=_cmd_claim)
+
+    p_release = subparsers.add_parser("release", help="Release claimed file/directory paths")
+    p_release.add_argument("paths", nargs="*")
+    p_release.add_argument("--all", action="store_true", help="Release all claims held by this agent")
+    p_release.add_argument("--as", dest="as_kind", default=None)
+    p_release.set_defaults(func=_cmd_release)
+
+    p_handoff = subparsers.add_parser("handoff", help="Structured handoff to another agent with file claims")
+    p_handoff.add_argument("to", help="claude | copilot | agy | session id prefix | project name")
+    p_handoff.add_argument("--summary", required=True, help="Handoff summary")
+    p_handoff.add_argument("--files", nargs="*", default=[], help="Files to hand off")
+    p_handoff.add_argument("--as", dest="as_kind", default=None)
+    p_handoff.set_defaults(func=_cmd_handoff)
+
+    p_spawn = subparsers.add_parser("spawn", help="Spawn another agent (claude, copilot, agy) in tmux")
+    p_spawn.add_argument("agent", help="claude | copilot | agy")
+    p_spawn.add_argument("--dir", default=None, help="Target directory (default: caller's cwd)")
+    p_spawn.add_argument("--worktree", action="store_true", help="Create an isolated git worktree")
+    p_spawn.add_argument("--prompt", default=None, help="Initial prompt to send after boot")
+    p_spawn.add_argument("--oneshot", action="store_true", help="Ask the spawned agent to /exit after replying")
+    p_spawn.add_argument("--as", dest="as_kind", default=None)
+    p_spawn.set_defaults(func=_cmd_spawn)
+
+    p_close = subparsers.add_parser("close", help="Cleanly close a spawned child agent (/exit or --force)")
+    p_close.add_argument("target", help="claude | copilot | agy | session id prefix | project name")
+    p_close.add_argument("--force", action="store_true", help="Kill tmux pane and remove state file immediately")
+    p_close.add_argument("--as", dest="as_kind", default=None)
+    p_close.set_defaults(func=_cmd_close)
 
     p_collab = subparsers.add_parser(
         "collab", help="Tell agents in a directory how to message each other (CLAUDE.md/AGENTS.md/GEMINI.md)")
@@ -286,6 +402,11 @@ def main() -> None:
     p_collab.add_argument("--global", dest="global_", action="store_true",
                           help="Install in each agent's user-level instructions (applies to every project)")
     p_collab.set_defaults(func=_cmd_collab)
+
+    p_preset = subparsers.add_parser("preset", help="Spawn a multi-agent team preset (~/.config/canopy/presets.yaml)")
+    p_preset.add_argument("name", nargs="?", default="", help="Preset name (omit to list available presets)")
+    p_preset.add_argument("--dir", default=".", help="Project folder (default: current directory)")
+    p_preset.set_defaults(func=_cmd_preset)
 
     # tmux-widget (for tmux status-right)
     p_widget = subparsers.add_parser(

@@ -42,13 +42,14 @@ class TokenUsage:
 
 @dataclass
 class SessionUsage:
-    """Usage data for a single Claude Code session."""
+    """Usage data for a single agent session."""
 
     session_id: str = ""
     model: str = ""
     tokens: TokenUsage = field(default_factory=TokenUsage)
     message_count: int = 0
     cost: float = 0.0
+    direct_cost: float = 0.0  # Pre-computed cost (e.g., Copilot totalNanoAiu / 1e9)
 
 
 @dataclass

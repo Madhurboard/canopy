@@ -104,9 +104,8 @@ def _visible_columns(width: int) -> set[str]:
     Core columns (accent, num, project, status, stale, tool) always shown (~50 chars).
     Optional columns are added from most to least important as width allows.
     """
-    # Core: accent(2) + num(3) + sep(1) + project(16) + sep(1) + status(1+8) + stale(5)
-    #       + tool(1+12) = 50
-    core = 37
+    # Core: accent(2) + num(3) + sep(1) + icon(3) + project(16) + sep(1) + status(1+8) + stale(5) = 40
+    core = 40
     cols: set[str] = set()
     budget = width - core
 
@@ -129,6 +128,24 @@ def _visible_columns(width: int) -> set[str]:
     return cols
 
 
+def _list_content_width(widget) -> int:
+    """Shared content width for ListHeader and SessionRow so both pick identical columns."""
+    parent = getattr(widget, "parent", None)
+    if isinstance(widget, SessionRow) and parent is not None:
+        w = getattr(parent.scrollable_content_region, "width", 0) or getattr(parent.size, "width", 0)
+    elif parent is not None:
+        try:
+            sl = parent.query_one("#session-list")
+            w = getattr(sl.scrollable_content_region, "width", 0) or getattr(sl.size, "width", 0)
+        except Exception:
+            w = 0
+    else:
+        w = 0
+    if not w:
+        w = getattr(widget.size, "width", 0) or 120
+    return max(20, w - 2)
+
+
 class ListHeader(Static):
     """Column header row matching SessionRow column widths."""
 
@@ -139,11 +156,11 @@ class ListHeader(Static):
         self._render_header()
 
     def _render_header(self) -> None:
-        width = (getattr(self.size, "width", 120) or 120)
+        width = _list_content_width(self)
         cols = _visible_columns(width)
         text = Text()
-        # Col 1: accent (2) + Col 2: num (3) + separator (1) = 6 chars
-        text.append("      ", style="dim")
+        # Col 1: accent (2) + Col 2: num (3) + sep (1) + agent emoji icon (3) = 9 cells
+        text.append("         ", style="dim")
         # Col 3: project name (16) + separator (1)
         text.append(f"{'PROJECT':<16s} ", style=f"dim {GREY}")
         # Col 3a: session name (30) + separator (1)
@@ -240,19 +257,23 @@ class SessionRow(ListItem):
     """
 
     def __init__(self, agent: AgentState, row_num: int, dim: bool = False,
-                 ctx_pct: int = -1, cost: float = -1.0, **kwargs) -> None:
+                 ctx_pct: int = -1, cost: float = -1.0, tree_prefix: str = "", **kwargs) -> None:
         super().__init__(**kwargs)
         self._cost = cost  # -1 = no data
         self.agent = agent
         self._row_num = row_num
         self._dim = dim
         self._ctx_pct = ctx_pct  # -1 = no data
+        self._tree_prefix = tree_prefix
         self._action: ActionItem | None = None
         self._action_focused: bool = False
         self._anim_frame: int = 0
 
     def compose(self) -> ComposeResult:
         yield Static(self._render_row(), markup=False)
+
+    def on_resize(self) -> None:
+        self._refresh_display()
 
     def watch_highlighted(self, value: bool) -> None:
         """Refresh the row when ListView moves the highlight."""
@@ -280,7 +301,8 @@ class SessionRow(ListItem):
                 self._refresh_display()
 
     def update_row(self, agent: AgentState, row_num: int, dim: bool | None = None,
-                   ctx_pct: int | None = None, cost: float | None = None) -> None:
+                   ctx_pct: int | None = None, cost: float | None = None,
+                   tree_prefix: str | None = None) -> None:
         """Update the row with new agent data."""
         if cost is not None:
             self._cost = cost
@@ -290,6 +312,8 @@ class SessionRow(ListItem):
             self._dim = dim
         if ctx_pct is not None:
             self._ctx_pct = ctx_pct
+        if tree_prefix is not None:
+            self._tree_prefix = tree_prefix
         self._refresh_display()
 
     def _refresh_display(self) -> None:
@@ -303,6 +327,7 @@ class SessionRow(ListItem):
     # Fixed column widths for vertical alignment across all rows.
     _COL_ACCENT = 2     # "┃ " or "  "
     _COL_NUM = 3        # "[a]" or " 1 "
+    _COL_ICON = 3       # "<2-cell emoji> "
     _COL_PROJECT = 16   # project name padded
     _COL_SESSION = 30   # session name padded
     _COL_BRANCH = 10    # git branch padded
@@ -318,9 +343,9 @@ class SessionRow(ListItem):
     @staticmethod
     def _compute_used_width(cols: set[str]) -> int:
         """Compute the total character width used by visible columns."""
-        # Core: accent(2) + num(3) + sep(1) + project(16) + sep(1)
-        #       + status(1+8) + stale(5) + tool(1+12) = 50
-        w = 37
+        # Core: accent(2) + num(3) + sep(1) + icon(3) + project(16) + sep(1)
+        #       + status(1+8) + stale(5) = 40
+        w = 40
         if "tool" in cols:
             w += 13
         if "session" in cols:
@@ -348,7 +373,7 @@ class SessionRow(ListItem):
         selected = self.highlighted
         palette = _row_palette(selected)
 
-        content_width = (getattr(self.size, "width", 120) or 120) - 2  # padding: 0 1
+        content_width = _list_content_width(self)
         cols = _visible_columns(content_width)
 
         symbol, label, _ = STATUS_DISPLAY[agent.status]
@@ -387,22 +412,31 @@ class SessionRow(ListItem):
 
         text.append(" ", style=palette.muted)
 
+        # Col 2b: Agent badge (3 chars: 2-char badge + space) right before project/session name
+        icon_glyph, _, icon_color = agent.agent_icon
+        text.append(f"{icon_glyph} ", style=f"bold {icon_color}")
+
         # Col 3: Project name (fixed 16 chars) + separator (1)
         project = agent.project_name or agent.session_id[:12]
         if agent.subagent_count > 0:
             project = f"{project} [{agent.subagent_count}s]"
-        text.append(
-            f"{project:<{self._COL_PROJECT}s}"[:self._COL_PROJECT],
-            style=palette.primary_bold,
-        )
+        if self._tree_prefix:
+            text.append(self._tree_prefix, style=palette.muted)
+            avail = max(4, self._COL_PROJECT - len(self._tree_prefix))
+            text.append(
+                f"{project:<{avail}s}"[:avail],
+                style=palette.primary_bold,
+            )
+        else:
+            text.append(
+                f"{project:<{self._COL_PROJECT}s}"[:self._COL_PROJECT],
+                style=palette.primary_bold,
+            )
         text.append(" ", style=palette.muted)
 
         # Col 3a: Session name (fixed 30 chars) + separator (1)
         if "session" in cols:
-            sess = (agent.session_name or "")
-            if agent.agent_label:
-                sess = f"[{agent.agent_label}] {sess}"
-            sess = sess[:self._COL_SESSION]
+            sess = (agent.session_name or "")[:self._COL_SESSION]
             text.append(
                 f"{sess:<{self._COL_SESSION}s}"[:self._COL_SESSION],
                 style=palette.secondary_italic,
@@ -599,6 +633,7 @@ class SessionList(ListView):
         self._ordered_agents: list[AgentState] = []
         # Dim flags per ordered agent index
         self._dim_flags: list[bool] = []
+        self._tree_prefixes: list[str] = []
         # Local terminal label (resolved once)
         self._local_terminal: str = get_terminal_label()
         # Whether the backend can map PIDs to tabs (False for Ghostty)
@@ -606,6 +641,34 @@ class SessionList(ListView):
         # "terminal" (default) or "folder" (group by parent folder / tenant)
         self.group_mode: str = "terminal"
         self._force_rebuild: bool = False
+        self._filter_query: str = ""
+
+    @property
+    def filter_query(self) -> str:
+        return self._filter_query
+
+    def set_filter(self, query: str) -> None:
+        q = query.strip()
+        if q != self._filter_query:
+            self._filter_query = q
+            self._force_rebuild = True
+
+    @staticmethod
+    def _matches_filter(agent: AgentState, query: str) -> bool:
+        q = query.lower()
+        haystack = " ".join(filter(None, [
+            agent.project_name,
+            agent.orig_name,
+            agent.session_name,
+            agent.git_branch,
+            agent.agent,
+            agent.agent_label,
+            agent.status.value,
+            agent.last_tool,
+            agent.cwd,
+            agent.session_id[:12],
+        ])).lower()
+        return all(term in haystack for term in q.split())
 
     def toggle_group_mode(self) -> str:
         self.group_mode = "folder" if self.group_mode == "terminal" else "terminal"
@@ -640,21 +703,31 @@ class SessionList(ListView):
         return False
 
     def _group_agents(self, agents: list[AgentState]) -> tuple[
-        list[AgentState], list[int | None], list[bool], list[tuple[int, str]]
+        list[AgentState], list[int | None], list[bool], list[tuple[int, str]], list[str]
     ]:
         """Sort agents into terminal groups and compute child mapping.
 
-        Returns:
-            ordered_agents: agents in grouped + alphabetical order
-            child_to_agent: mapping from child index to agent index (None for separators)
-            dim_flags: whether each agent should be dimmed
-            separators: list of (child_index, label) for separator insertion
+        Child sessions (with ``parent_id`` matching a visible parent) are nested
+        immediately beneath their parent with tree prefixes.
         """
         local = self._local_terminal
+        if self._filter_query:
+            agents = [a for a in agents if self._matches_filter(a, self._filter_query)]
 
-        # Group agents by terminal
+        by_id = {a.session_id: a for a in agents}
+        children_of: dict[str, list[AgentState]] = {}
+        roots: list[AgentState] = []
+        for a in agents:
+            if a.parent_id and a.parent_id in by_id and a.parent_id != a.session_id:
+                children_of.setdefault(a.parent_id, []).append(a)
+            else:
+                roots.append(a)
+        for kids in children_of.values():
+            kids.sort(key=lambda c: (c.started_at or "", c.project_name.lower()))
+
+        # Group top-level agents by terminal or folder
         groups: dict[str, list[AgentState]] = {}
-        for agent in agents:
+        for agent in roots:
             if self.group_mode == "folder":
                 group = folder_group(agent.cwd)
             else:
@@ -675,29 +748,38 @@ class SessionList(ListView):
         child_map: list[int | None] = []
         dim_flags: list[bool] = []
         separators: list[tuple[int, str]] = []
+        tree_prefixes: list[str] = []
 
         # Only show separators when there are multiple groups
         show_separators = len(sorted_groups) > 1 or self.group_mode == "folder"
 
-        child_idx = 0
+        def _emit(agent: AgentState, prefix: str, child_idx_ref: list[int]) -> None:
+            agent_idx = len(ordered)
+            ordered.append(agent)
+            dim_flags.append(not self._is_group_reachable(_agent_terminal_group(agent)))
+            tree_prefixes.append(prefix)
+            child_map.append(agent_idx)
+            child_idx_ref[0] += 1
+            kids = children_of.get(agent.session_id, [])
+            for ki, kid in enumerate(kids):
+                kp = "\u2514\u2500 " if ki == len(kids) - 1 else "\u251c\u2500 "
+                _emit(kid, kp, child_idx_ref)
+
+        child_idx_ref = [0]
         for group in sorted_groups:
             group_agents = groups[group]
             if show_separators:
                 label = group if group else "unknown"
                 if group == local and self.group_mode == "terminal":
                     label = f"{label} (local)"
-                separators.append((child_idx, label))
+                separators.append((child_idx_ref[0], label))
                 child_map.append(None)
-                child_idx += 1
+                child_idx_ref[0] += 1
 
             for agent in group_agents:
-                agent_idx = len(ordered)
-                ordered.append(agent)
-                dim_flags.append(not self._is_group_reachable(_agent_terminal_group(agent)))
-                child_map.append(agent_idx)
-                child_idx += 1
+                _emit(agent, "", child_idx_ref)
 
-        return ordered, child_map, dim_flags, separators
+        return ordered, child_map, dim_flags, separators, tree_prefixes
 
     def set_usage_map(self, usage_sessions: dict[str, SessionUsage]) -> None:
         """Set per-session usage data."""
@@ -721,27 +803,31 @@ class SessionList(ListView):
         Agents are grouped by terminal, with separator headers between groups.
         Updates existing rows in-place when possible to avoid flicker.
         """
-        ordered, child_map, dim_flags, separators = self._group_agents(agents)
+        ordered, child_map, dim_flags, separators, tree_prefixes = self._group_agents(agents)
 
         new_ids = [a.session_id for a in ordered]
         old_ids = [a.session_id for a in self._ordered_agents]
 
         if (new_ids == old_ids and len(child_map) == len(self._child_to_agent)
+                and tree_prefixes == self._tree_prefixes
                 and not self._force_rebuild):
             # Same agents in same order — update in-place (no flicker)
             self._agents = agents
             self._ordered_agents = ordered
             self._child_to_agent = child_map
             self._dim_flags = dim_flags
+            self._tree_prefixes = tree_prefixes
             agent_num = 0
             for child in self.children:
                 if isinstance(child, SessionRow):
                     agent = ordered[agent_num]
+                    prefix = tree_prefixes[agent_num]
                     agent_num += 1
                     row_num = agent_num  # 1-based
                     child.update_row(agent, row_num, dim=dim_flags[agent_num - 1],
                                      ctx_pct=self._ctx_pct_for(agent.session_id),
-                                     cost=self._cost_for(agent.session_id))
+                                     cost=self._cost_for(agent.session_id),
+                                     tree_prefix=prefix)
                     action = self._action_map.get(agent.session_id)
                     child.set_action(action)
                     if action and self._focused_letter and action.letter == self._focused_letter:
@@ -762,6 +848,7 @@ class SessionList(ListView):
         self._ordered_agents = ordered
         self._child_to_agent = child_map
         self._dim_flags = dim_flags
+        self._tree_prefixes = tree_prefixes
 
         self.clear()
         sep_iter = iter(separators)
@@ -779,7 +866,8 @@ class SessionList(ListView):
                 dim = dim_flags[agent_idx]
                 row = SessionRow(agent, agent_num, dim=dim,
                                  ctx_pct=self._ctx_pct_for(agent.session_id),
-                                 cost=self._cost_for(agent.session_id))
+                                 cost=self._cost_for(agent.session_id),
+                                 tree_prefix=tree_prefixes[agent_idx])
                 action = self._action_map.get(agent.session_id)
                 if action:
                     row.set_action(action)

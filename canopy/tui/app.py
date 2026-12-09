@@ -14,7 +14,6 @@ from textual.widgets import Input, Label, Static
 from canopy.config import RULES_PATH
 from canopy.extras import (
     CTX_ALERT_PCT,
-    LimitsForecast,
     StuckDetector,
     load_names,
     make_worktree,
@@ -29,7 +28,7 @@ from canopy.constants import (
 )
 from canopy.rules import RulesConfig, evaluate, load_rules, save_rules
 from canopy.state.manager import StateManager
-from canopy.state.models import ActionItem, AgentState, StatusSummary, build_action_queue
+from canopy.state.models import ActionItem, AgentState, build_action_queue
 from canopy.tui.widgets.agent_detail import AgentDetail
 from canopy.tui.widgets.context_footer import ContextFooter
 from canopy.tui.widgets.event_log import EventLog
@@ -143,6 +142,157 @@ class AgentPickerScreen(ModalScreen[str | None]):
             event.prevent_default()
 
 
+class PresetPickerScreen(ModalScreen[str | None]):
+    """Choose a team preset from ~/.config/canopy/presets.yaml."""
+
+    DEFAULT_CSS = """
+    PresetPickerScreen { align: center middle; }
+    PresetPickerScreen > Vertical { width: 58; height: auto; border: solid; padding: 1 2; }
+    PresetPickerScreen Label { margin-bottom: 1; text-style: bold; }
+    PresetPickerScreen OptionList { height: auto; max-height: 14; border: none; }
+    """
+
+    def compose(self) -> ComposeResult:
+        from textual.widgets import OptionList
+        from textual.widgets.option_list import Option
+        from canopy.features import load_presets
+
+        presets = load_presets()
+        with Vertical():
+            yield Label("Spawn team preset")
+            yield OptionList(*[
+                Option(
+                    f"{name}  ({', '.join(m.get('agent', 'claude') + (' [wt]' if m.get('worktree') else '') for m in members)})",
+                    id=name,
+                )
+                for name, members in presets.items()
+            ])
+            yield Label("enter select \u00b7 esc cancel")
+
+    def on_mount(self) -> None:
+        from textual.widgets import OptionList
+        ol = self.query_one(OptionList)
+        ol.highlighted = 0
+        ol.focus()
+
+    def on_option_list_option_selected(self, event) -> None:
+        self.dismiss(event.option.id)
+
+    def on_key(self, event: Key) -> None:
+        if event.key == "escape":
+            self.dismiss(None)
+            event.prevent_default()
+
+
+class CollabThreadScreen(ModalScreen[None]):
+    """Dedicated conversation view for inter-agent messages (canopy send) and file claims."""
+
+    DEFAULT_CSS = """
+    CollabThreadScreen { align: center middle; }
+    CollabThreadScreen > Vertical {
+        width: 84;
+        height: 32;
+        border: solid;
+        padding: 1 2;
+    }
+    CollabThreadScreen VerticalScroll {
+        height: 1fr;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import VerticalScroll
+
+        with Vertical():
+            yield Static(self._render_header(), id="collab-header")
+            with VerticalScroll():
+                yield Static(self._render_messages(), id="collab-body")
+            yield Static("[r] refresh   [Esc/L] close", classes="dim")
+
+    def _render_header(self) -> Text:
+        from rich.text import Text
+        from canopy.constants import CYAN, YELLOW
+
+        t = Text()
+        t.append("COLLAB THREADS", style=f"bold {YELLOW}")
+        t.append("  (inter-agent messages)", style="dim")
+        try:
+            from canopy.collab import load_claims
+            claims = load_claims()
+            if claims:
+                t.append("\nActive claims: ", style="dim")
+                parts = [f"{p} ({c.get('agent', '?')}:{str(c.get('session_id', ''))[:6]})" for p, c in list(claims.items())[:5]]
+                t.append(", ".join(parts), style=CYAN)
+        except Exception:
+            pass
+        t.append("\n")
+        return t
+
+    def _render_messages(self) -> Text:
+        import json as _json
+        from datetime import datetime
+        from rich.text import Text
+        from canopy.collab import MESSAGES_PATH
+        from canopy.constants import AGENT_ICONS, CYAN, GREY
+
+        t = Text()
+        if not MESSAGES_PATH.is_file():
+            t.append("No inter-agent messages yet. Use `canopy send` or press [M].", style="dim")
+            return t
+        try:
+            lines = MESSAGES_PATH.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]
+        except OSError:
+            t.append("Could not read messages.jsonl", style="dim")
+            return t
+
+        if not lines:
+            t.append("No inter-agent messages yet.", style="dim")
+            return t
+
+        for ln in lines:
+            try:
+                rec = _json.loads(ln)
+            except ValueError:
+                continue
+            ts = rec.get("ts")
+            when = datetime.fromtimestamp(ts).strftime("%H:%M:%S") if isinstance(ts, (int, float)) else "--:--:--"
+            fk = rec.get("from", "?")
+            fid = str(rec.get("from_id", ""))[:8]
+            fn = rec.get("from_name", "")
+            tk = rec.get("to", "?")
+            tid = str(rec.get("to_id", ""))[:8]
+            tn = rec.get("to_name", "")
+            msg = rec.get("text", "")
+
+            t.append(f"{when} ", style=f"dim {GREY}")
+            if fk in AGENT_ICONS:
+                g, _, c = AGENT_ICONS[fk]
+                t.append(f"{g}", style=f"bold {c}")
+            t.append(f"{fk}:{fid or '?'}", style="bold white")
+            if fn:
+                t.append(f"@{fn}", style="dim")
+            t.append(" -> ", style=f"bold {CYAN}")
+            if tk in AGENT_ICONS:
+                g, _, c = AGENT_ICONS[tk]
+                t.append(f"{g}", style=f"bold {c}")
+            t.append(f"{tk}:{tid or '?'}", style="bold white")
+            if tn:
+                t.append(f"@{tn}", style="dim")
+            t.append("\n  ")
+            t.append(msg, style="white")
+            t.append("\n")
+        return t
+
+    def on_key(self, event: Key) -> None:
+        if event.key in ("escape", "L", "q"):
+            self.dismiss(None)
+            event.prevent_default()
+        elif event.key == "r":
+            self.query_one("#collab-header", Static).update(self._render_header())
+            self.query_one("#collab-body", Static).update(self._render_messages())
+            event.prevent_default()
+
+
 class HistoryScreen(ModalScreen[None]):
     """Cost per day / project for the last week."""
 
@@ -233,8 +383,11 @@ class HelpScreen(ModalScreen[None]):
         text.append("       Cycle detail: normal/expanded/hidden\n\n")
 
         text.append("CANOPY EXTRAS\n", style=f"bold {YELLOW}")
-        for k, d in (("T", "New Claude session in a new Warp tab"),
+        for k, d in (("T", "New session (Claude / Copilot / Antigravity)"),
                      ("B", "New session on a fresh git worktree"),
+                     ("P", "Spawn a multi-agent team preset (~/.config/canopy/presets.yaml)"),
+                     ("/", "Filter agents by project, branch, status, or kind"),
+                     ("L", "Collab threads & active file claims"),
                      ("C", "Send /compact to the selected agent (Claude, Copilot, Antigravity; tmux)"),
                      ("E", "Nickname the selected agent (- clears)"),
                      ("G", "Group by terminal / parent folder")):
@@ -359,7 +512,6 @@ class OrchestratorApp(App):
         self._usage_tracker = None  # lazy-init UsageTracker
         self._usage_summary = None  # cached UsageSummary
         self._stuck = StuckDetector()
-        self._forecast = LimitsForecast()
         self._names: dict[str, str] = load_names()
         self._ctx_alerted: set[str] = set()
         self._last_agents: list[AgentState] = []
@@ -388,7 +540,9 @@ class OrchestratorApp(App):
         yield HeaderBar(id="header-bar")
         with Horizontal(id="main-split"):
             with Vertical(id="list-pane") as lp:
-                lp.border_title = "Agents"
+                from canopy.constants import AGENT_ICONS
+                legend = "  ".join(f"{g.strip()} {lbl}" for g, lbl, _ in AGENT_ICONS.values())
+                lp.border_title = f"Agents  {legend}"
                 yield ListHeader(id="list-header")
                 yield SessionList(id="session-list")
             with Vertical(id="right-panel"):
@@ -426,6 +580,18 @@ class OrchestratorApp(App):
             screen.remove_class("-detail")
 
     def on_mount(self) -> None:
+        import os
+        from canopy.collab import DASH_PID_PATH
+        from canopy.features import ensure_workspace_auto_resize
+
+        try:
+            DASH_PID_PATH.parent.mkdir(parents=True, exist_ok=True)
+            DASH_PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pass
+        if os.environ.get("TMUX"):
+            ensure_workspace_auto_resize()
+
         self._apply_responsive(self.size.width, self.size.height)
         self._refresh_timer = self.set_interval(0.5, self._poll_state)
         self._cleanup_timer = self.set_interval(30, self._run_cleanup)
@@ -439,7 +605,24 @@ class OrchestratorApp(App):
         self._poll_state()
         self._poll_usage()
         self._apply_tmux_statusbar()
-        self._init_header_tmux()
+
+    def on_unmount(self) -> None:
+        import os
+        from canopy.collab import DASH_PID_PATH
+
+        try:
+            if DASH_PID_PATH.is_file() and DASH_PID_PATH.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                DASH_PID_PATH.unlink()
+        except OSError:
+            pass
+        if getattr(self, "_quitting", False):
+            from canopy.features import detach_workspace_if_dash
+            detach_workspace_if_dash()
+
+    async def action_quit(self) -> None:
+        """Quit Canopy and detach the workspace tmux client back to the terminal."""
+        self._quitting = True
+        self.exit()
 
     def _load_rules(self) -> None:
         """Load auto-approve rules from config file."""
@@ -449,7 +632,6 @@ class OrchestratorApp(App):
         settings.set_yolo(self._rules_config.yolo)
         if self._rules_config.sound:
             settings.toggle_sound()
-        self.query_one("#header-bar", HeaderBar).set_yolo(self._rules_config.yolo)
 
     def _check_stale_permissions(self) -> None:
         """Reset WAITING_PERMISSION states stuck after denial (no Stop event)."""
@@ -464,17 +646,11 @@ class OrchestratorApp(App):
     def _tick_animation(self) -> None:
         """Global animation tick — advances spinners and pulses."""
         self._anim_frame += 1
-        self.query_one("#header-bar", HeaderBar).tick_animation(self._anim_frame)
         self.query_one("#session-list", SessionList).tick_animation(self._anim_frame)
 
     def _poll_state(self) -> None:
         agents = self._manager.scan()
         self._decorate_agents(agents)
-        summary = StatusSummary.from_agents(agents)
-
-        # Update header bar
-        self.query_one("#header-bar", HeaderBar).update_summary(summary)
-
         # Build action queue
         self._action_items = build_action_queue(agents)
 
@@ -488,6 +664,7 @@ class OrchestratorApp(App):
         table.update_agents(agents + self._sessions.ended(live_ids))
         table.update_actions(self._action_items)
         self._sync_questions(agents)
+        self._drain_outbox(agents)
         self._tail_messages()
 
         # --- Event detection (BEFORE updating _prev_states and _prev_tool_counts) ---
@@ -504,22 +681,22 @@ class OrchestratorApp(App):
                 # Status transition events
                 if agent.status == AgentStatus.WORKING:
                     event_log.write_event(
-                        agent.project_name, "\u25b6", agent.last_tool or "working", "green"
+                        agent.project_name, "\u25b6", agent.last_tool or "working", "green", kind=agent.agent
                     )
                 elif agent.status == AgentStatus.IDLE:
-                    event_log.write_event(agent.project_name, "\u25fc", "idle", "grey")
+                    event_log.write_event(agent.project_name, "\u25fc", "idle", "grey", kind=agent.agent)
                 elif agent.status == AgentStatus.WAITING_PERMISSION:
                     summary_text = (agent.tool_request_summary or "")[:60]
                     event_log.write_event(
-                        agent.project_name, "\u26a0", f"PERM: {summary_text}", "red"
+                        agent.project_name, "\u26a0", f"PERM: {summary_text}", "red", kind=agent.agent
                     )
                 elif agent.status == AgentStatus.ERROR:
-                    event_log.write_event(agent.project_name, "\u2717", "error", "pink")
+                    event_log.write_event(agent.project_name, "\u2717", "error", "pink", kind=agent.agent)
             # Tool usage (delta > 0 and status stayed WORKING)
             elif agent.status == AgentStatus.WORKING:
                 delta = max(0, agent.tool_count - self._prev_tool_counts.get(sid, agent.tool_count))
                 if delta > 0 and agent.last_tool:
-                    event_log.write_event(agent.project_name, "\u2699", agent.last_tool, "cyan")
+                    event_log.write_event(agent.project_name, "\u2699", agent.last_tool, "cyan", kind=agent.agent)
 
         # --- Toast on state changes + sound alerts ---
         sound_status: AgentStatus | None = None
@@ -627,6 +804,39 @@ class OrchestratorApp(App):
     def _sync_questions(self, agents: list[AgentState]) -> None:
         self.query_one("#question-dock").sync(agents)
 
+    def _drain_outbox(self, agents: list[AgentState]) -> None:
+        """Deliver queued inter-agent messages written by sandboxed agents."""
+        import json as _json
+        import time as _time
+        from canopy.collab import OUTBOX_DIR, log_message
+        from canopy.deliver import type_into_tmux
+
+        if not OUTBOX_DIR.is_dir():
+            return
+        by_id = {a.session_id: a for a in agents}
+        now = _time.time()
+        for path in sorted(OUTBOX_DIR.glob("*.json")):
+            if path.name.startswith("."):
+                continue
+            try:
+                item = _json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                path.unlink(missing_ok=True)
+                continue
+            if now - float(item.get("ts") or 0) > 60:
+                path.unlink(missing_ok=True)
+                continue
+            target = by_id.get(item.get("target_id", ""))
+            if target is None or target.ended:
+                path.unlink(missing_ok=True)
+                continue
+            if target.status in (AgentStatus.WAITING_PERMISSION, AgentStatus.WAITING_ANSWER):
+                continue
+            if type_into_tmux(target, item.get("line", ""), True):
+                if isinstance(item.get("rec"), dict):
+                    log_message(item["rec"])
+                path.unlink(missing_ok=True)
+
     def _tail_messages(self) -> None:
         """Show agent-to-agent messages (canopy send) in the Events panel."""
         import json as _json
@@ -655,7 +865,8 @@ class OrchestratorApp(App):
                 r = _json.loads(ln)
             except ValueError:
                 continue
-            log.write_event(f"{r.get('from')}\u2192{r.get('to')}", "\u2709", (r.get("text") or "")[:80], "cyan")
+            log.write_event(f"{r.get('from')}\u2192{r.get('to')}", "\u2709", (r.get("text") or "")[:80], "cyan",
+                            kind=str(r.get("from") or "").split(":")[0])
 
     def _decorate_agents(self, agents: list[AgentState]) -> None:
         """Apply nicknames and run the stuck/loop detector."""
@@ -670,9 +881,22 @@ class OrchestratorApp(App):
         event_log = self.query_one("#event-log-panel", EventLog)
         for agent, flag, detail in self._stuck.update(agents):
             name = agent.project_name or agent.session_id[:12]
-            event_log.write_event(name, "\u26a0", f"{flag} {detail}", "red")
+            event_log.write_event(name, "\u26a0", f"{flag} {detail}", "red", kind=agent.agent)
             self.notify(f"{name}: {flag} \u2014 {detail}", severity="error", timeout=10)
             mac_notify(f"Canopy \u2014 {name}", f"{flag}: {detail}", sound="Basso")
+
+        # Mark agents with overlapping dirty files / conflicting claims
+        import time as _time
+        if _time.monotonic() - getattr(self, "_last_conflict_check", 0.0) >= 5.0:
+            self._last_conflict_check = _time.monotonic()
+            try:
+                from canopy.collab import detect_conflicts
+                self._conflict_ids = detect_conflicts(agents)
+            except Exception:
+                self._conflict_ids = set()
+        for a in agents:
+            if a.session_id in getattr(self, "_conflict_ids", ()) and not a.flag:
+                a.flag = "CNFLT"
         if self._pending_stage:
             from canopy.features import find_pane_id, stage_pane
             for a in agents:
@@ -683,7 +907,7 @@ class OrchestratorApp(App):
         for agent, kind, detail in self._pinger.update(agents):
             name = agent.project_name or agent.session_id[:12]
             icon = "\u2714" if kind == "finished" else "\u270b"
-            event_log.write_event(name, icon, f"{kind}: {detail}", "green" if kind == "finished" else "yellow")
+            event_log.write_event(name, icon, f"{kind}: {detail}", "green" if kind == "finished" else "yellow", kind=agent.agent)
             self.notify(f"{name} {kind} \u2014 {detail}", timeout=6)
             mac_notify(f"Canopy \u2014 {name} {kind}", detail,
                        sound="Glass" if kind == "finished" else "Ping")
@@ -726,7 +950,7 @@ class OrchestratorApp(App):
                 if agent.session_id not in self._skip_warned:
                     self._skip_warned.add(agent.session_id)
                     name = agent.project_name or agent.session_id[:12]
-                    event_log.write_event(name, "\u26a0", "skip auto-approve: no tmux", "yellow")
+                    event_log.write_event(name, "\u26a0", "skip auto-approve: no tmux", "yellow", kind=agent.agent)
                 remaining.append(item)
                 continue
 
@@ -742,7 +966,7 @@ class OrchestratorApp(App):
                 label = "auto-approved" if decision == "approve" else "auto-denied"
                 icon = "\u2714" if decision == "approve" else "\u2718"
                 color = "green" if decision == "approve" else "red"
-                event_log.write_event(name, icon, f"{label}: {tool_name}", color)
+                event_log.write_event(name, icon, f"{label}: {tool_name}", color, kind=agent.agent)
             else:
                 remaining.append(item)
 
@@ -752,7 +976,6 @@ class OrchestratorApp(App):
         """Toggle YOLO mode on/off and persist to config."""
         self._rules_config.yolo = not self._rules_config.yolo
         yolo = self._rules_config.yolo
-        self.query_one("#header-bar", HeaderBar).set_yolo(yolo)
         self.query_one("#settings-panel", SettingsPanel).set_yolo(yolo)
         save_rules(self._rules_config, RULES_PATH)
         if yolo:
@@ -782,12 +1005,25 @@ class OrchestratorApp(App):
             event.prevent_default()
             return
 
-        # Esc — cancel focused action
+        # Esc — cancel focused action or clear agent filter
         if key == "escape":
             if self._focused_action:
                 self._clear_focused_action()
                 event.prevent_default()
                 return
+            sl = self.query_one("#session-list", SessionList)
+            if sl.filter_query:
+                sl.set_filter("")
+                self._refresh_list_pane_title()
+                self._poll_state()
+                event.prevent_default()
+                return
+
+        # / — filter agents
+        if key == "slash":
+            self._prompt_filter()
+            event.prevent_default()
+            return
 
         # s — toggle sound notifications
         if key == "s":
@@ -810,6 +1046,10 @@ class OrchestratorApp(App):
             self._prompt_new_session()
             event.prevent_default()
             return
+        if key == "P":
+            self._prompt_preset()
+            event.prevent_default()
+            return
 
         # Shift+B: new Claude session on a fresh git worktree (new Warp tab)
         if key == "B":
@@ -829,6 +1069,10 @@ class OrchestratorApp(App):
             return
         if key == "H":
             self.push_screen(HistoryScreen(self._ledger.report()))
+            event.prevent_default()
+            return
+        if key == "L":
+            self.push_screen(CollabThreadScreen())
             event.prevent_default()
             return
         if key == "U":
@@ -1187,6 +1431,54 @@ class OrchestratorApp(App):
 
         self.push_screen(
             AgentPickerScreen(title, getattr(self, "_last_agent_kind", "claude")), on_pick)
+
+    def _refresh_list_pane_title(self) -> None:
+        from canopy.constants import AGENT_ICONS
+        lp = self.query_one("#list-pane")
+        legend = "  ".join(f"{g.strip()} {lbl}" for g, lbl, _ in AGENT_ICONS.values())
+        sl = self.query_one("#session-list", SessionList)
+        if sl.filter_query:
+            lp.border_title = f"Agents [filter: {sl.filter_query}]  {legend}"
+        else:
+            lp.border_title = f"Agents  {legend}"
+
+    def _prompt_filter(self) -> None:
+        sl = self.query_one("#session-list", SessionList)
+
+        def on_done(value: str | None) -> None:
+            sl.set_filter(value or "")
+            self._refresh_list_pane_title()
+            self._poll_state()
+
+        self.push_screen(
+            PromptScreen(
+                "Filter agents (empty clears):",
+                placeholder="project, branch, status, agent...",
+                value=sl.filter_query,
+            ),
+            on_done,
+        )
+
+    def _prompt_preset(self) -> None:
+        from pathlib import Path
+        from canopy.features import spawn_preset
+
+        def on_preset(name: str | None) -> None:
+            if not name:
+                return
+
+            def on_folder(value: str | None) -> None:
+                if not value:
+                    return
+                ok, msg = spawn_preset(name, str(Path(value).expanduser()))
+                self.notify(msg, severity="information" if ok else "error", timeout=8)
+
+            self.push_screen(
+                PromptScreen(f"Preset '{name}' — project folder:", value=self._default_folder()),
+                on_folder,
+            )
+
+        self.push_screen(PresetPickerScreen(), on_preset)
 
     def _prompt_new_session(self) -> None:
         self._pick_agent("New session \u2014 which agent?", self._prompt_new_session_folder)
@@ -1702,14 +1994,6 @@ class OrchestratorApp(App):
             tmux._apply_options()
             tmux._apply_keybindings()
 
-    def _init_header_tmux(self) -> None:
-        """Set the tmux session name in the header bar."""
-        from canopy.tmux.session import TmuxSession
-
-        tmux = TmuxSession()
-        if tmux.is_available() and tmux.exists():
-            self.query_one("#header-bar", HeaderBar).set_tmux_session(tmux.session)
-
     def _check_context_alerts(self) -> None:
         """Toast + macOS notification once when an agent's context crosses the threshold."""
         from canopy.constants import model_context_capacity
@@ -1784,16 +2068,19 @@ class OrchestratorApp(App):
             self._usage_tracker = UsageTracker()
 
         # Build list of active session JSONL paths from current agents
-        # Agent cwd gives us the project dir → map to ~/.claude/projects/<slug>/*.jsonl
+        # - Claude Code: ~/.claude/projects/<slug>/*.jsonl
+        # - Copilot CLI: ~/.copilot/session-state/<session_id>/events.jsonl
         active_paths: list[str] = []
         try:
             agents = self._manager.scan()
-            from canopy.usage.parser import CLAUDE_PROJECTS_DIR
+            from canopy.usage.parser import CLAUDE_PROJECTS_DIR, COPILOT_SESSIONS_DIR
 
-            if CLAUDE_PROJECTS_DIR.is_dir():
-                for agent in agents:
-                    if not agent.cwd:
-                        continue
+            for agent in agents:
+                if agent.agent == "copilot" and COPILOT_SESSIONS_DIR.is_dir():
+                    ev = COPILOT_SESSIONS_DIR / agent.session_id / "events.jsonl"
+                    if ev.is_file():
+                        active_paths.append(str(ev))
+                elif CLAUDE_PROJECTS_DIR.is_dir() and agent.cwd:
                     # Claude Code uses the cwd path as project slug (with - replacing /)
                     slug = agent.cwd.replace("/", "-")
                     if slug.startswith("-"):
@@ -1811,8 +2098,6 @@ class OrchestratorApp(App):
 
             hb = self.query_one("#header-bar", HeaderBar)
             limits = load_limits()
-            self._forecast.add(limits)
-            hb.set_forecast(self._forecast)
             hb.update_limits(limits)
             hb.update_quotas(self._extra_quotas())
             self._check_context_alerts()

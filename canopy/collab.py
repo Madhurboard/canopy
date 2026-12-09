@@ -13,13 +13,18 @@ import subprocess
 import time
 from pathlib import Path
 
+from canopy.config import STATE_DIR
 from canopy.extras import CONFIG_DIR
 from canopy.constants import AgentStatus
 from canopy.state.manager import StateManager
 from canopy.state.models import AgentState
 
 MESSAGES_PATH = CONFIG_DIR / "messages.jsonl"
+CLAIMS_PATH = CONFIG_DIR / "claims.json"
+OUTBOX_DIR = STATE_DIR.parent / "outbox"
+DASH_PID_PATH = STATE_DIR.parent / "dash.pid"
 RATE_LIMIT = int(os.environ.get("CANOPY_MSG_LIMIT", "20"))   # messages per pair per 10 minutes
+CLAIM_TTL = 4 * 3600  # 4 hours
 _ALIASES = {"agy": "antigravity", "gemini": "antigravity", "gh": "copilot", "claude-code": "claude"}
 
 BLOCK_START = "<!-- canopy:collab:start -->"
@@ -31,13 +36,22 @@ Other AI agents (Claude, Copilot, Antigravity) may be working in this directory 
 time. You can talk to them from your shell:
 
 - `canopy who` lists the agents running here (kind, id, status).
-- `canopy send <claude|copilot|agy|id> "message"` sends one of them a message. It arrives as a
-  prompt in their terminal, tagged with who sent it and how to reply.
+- `canopy send <claude|copilot|agy|id> "message"` sends one of them a message (or `--all` to
+  broadcast to all running agents). It arrives as a prompt in their terminal, tagged with who
+  sent it and how to reply. Run it as a plain standalone command (no `&&`/`;` chaining, no
+  sandbox bypass) so it is auto-allowed.
+- `canopy claim <path...>` / `canopy release <path...>` claims or releases files/directories
+  so two agents don't edit the same files concurrently.
+- `canopy handoff <agent> --summary "..." [--files f1 f2]` hands off work and transfers file claims.
+- `canopy spawn <claude|copilot|agy> [--dir ...] [--worktree] [--oneshot] [--prompt "..."]` starts
+  another agent session in the Canopy workspace (e.g. Claude can spawn Copilot or Antigravity and
+  vice versa; `--oneshot` asks it to `/exit` after replying).
+- `canopy close <id>` cleanly closes a spawned child session when its work is done.
 - Keep messages short and specific (what you need, which files). Don't send thanks or
   acknowledgements, and never reply to a message that doesn't need an answer: it can loop.
 - Split work by file or directory so you don't edit the same files; say what you are touching.
-- If you get a message beginning with `[canopy msg from ...]`, it is from another agent, not
-  the user. Answer it with `canopy send` only if a reply is needed.
+- If you get a message beginning with `[canopy msg from ...]` or `[canopy handoff from ...]`,
+  it is from another agent, not the user. Answer it with `canopy send` only if a reply is needed.
 {BLOCK_END}
 """
 
@@ -73,10 +87,18 @@ def identify_self(agents: list[AgentState], as_kind: str | None = None) -> Agent
     """Which running agent is calling us? By process ancestry, else cwd (+ --as kind)."""
     chain = set(_ancestors(os.getpid()))
     hits = [a for a in agents if a.pid and a.pid in chain]
+    if as_kind and len(hits) > 1:
+        hits = [a for a in hits if a.agent == kind_of(as_kind)]
     if len(hits) == 1:
         return hits[0]
-    here = os.path.realpath(os.getcwd())
-    near = [a for a in agents if a.cwd and os.path.realpath(a.cwd) == here]
+    here = Path(os.path.realpath(os.getcwd()))
+    near = [
+        a for a in agents
+        if a.cwd and (
+            Path(os.path.realpath(a.cwd)) == here
+            or Path(os.path.realpath(a.cwd)) in here.parents
+        )
+    ]
     if as_kind:
         near = [a for a in near if a.agent == kind_of(as_kind)]
     return near[0] if len(near) == 1 else None
@@ -125,6 +147,30 @@ def log_message(rec: dict) -> None:
         pass
 
 
+def _dashboard_alive() -> bool:
+    try:
+        pid = int(DASH_PID_PATH.read_text(encoding="utf-8").strip())
+        if pid <= 1:
+            return False
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _queue_outbox(target: AgentState, line: str, rec: dict) -> bool:
+    try:
+        OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
+        payload = {"target_id": target.session_id, "line": line, "rec": rec, "ts": time.time()}
+        tmp = OUTBOX_DIR / f".tmp.{time.time_ns()}.{os.getpid()}.json"
+        dst = OUTBOX_DIR / f"{time.time_ns()}-{os.getpid()}.json"
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(dst)
+        return True
+    except OSError:
+        return False
+
+
 def send(spec: str, text: str, as_kind: str | None = None) -> tuple[bool, str]:
     from canopy.deliver import type_into_tmux
 
@@ -145,13 +191,319 @@ def send(spec: str, text: str, as_kind: str | None = None) -> tuple[bool, str]:
     who = f"{me.agent}:{short(me)}@{me.project_name}" if me else "another agent"
     reply = f' (reply: canopy send {short(me)} "...")' if me else ""
     line = f"[canopy msg from {who}]{reply} {text}"
-    if not type_into_tmux(target, line, True):
-        return False, (f"couldn't reach {target.agent}:{short(target)}: it isn't in a tmux pane Canopy can see. "
-                       "Start it from Canopy (T) or inside tmux.")
-    log_message({"ts": time.time(), "from": me.agent if me else "?", "from_id": me_id,
-                 "from_name": me.project_name if me else "", "to": target.agent, "to_id": target.session_id,
-                 "to_name": target.project_name, "text": text})
-    return True, f"sent to {target.agent}:{short(target)}@{target.project_name}"
+    rec = {"ts": time.time(), "from": me.agent if me else "?", "from_id": me_id,
+           "from_name": me.project_name if me else "", "to": target.agent, "to_id": target.session_id,
+           "to_name": target.project_name, "text": text}
+    if type_into_tmux(target, line, True):
+        log_message(rec)
+        return True, f"sent to {target.agent}:{short(target)}@{target.project_name}"
+    if (target.tmux_window or target.tmux_session) and _dashboard_alive():
+        if _queue_outbox(target, line, rec):
+            return True, f"queued via Canopy for {target.agent}:{short(target)}@{target.project_name}"
+    # Non-tmux fallback: queue in OUTBOX_DIR with hook_inject=True so hooks deliver it on next turn
+    try:
+        OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "target_id": target.session_id,
+            "line": line,
+            "rec": rec,
+            "ts": time.time(),
+            "hook_inject": True,
+        }
+        tmp = OUTBOX_DIR / f".tmp.{time.time_ns()}.{os.getpid()}.json"
+        dst = OUTBOX_DIR / f"{time.time_ns()}-{os.getpid()}.json"
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(dst)
+        log_message(rec)
+        return True, f"queued for next hook turn of {target.agent}:{short(target)}@{target.project_name} (non-tmux)"
+    except OSError:
+        return False, (f"couldn't reach {target.agent}:{short(target)}: not in tmux and outbox write failed.")
+
+
+def send_all(text: str, as_kind: str | None = None) -> tuple[bool, str]:
+    """Broadcast *text* to all other live agents."""
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    pool = [a for a in agents if not me or a.session_id != me.session_id]
+    if not pool:
+        return False, "no other running agents"
+    sent: list[str] = []
+    errors: list[str] = []
+    for target in pool:
+        ok, msg = send(target.session_id, text, as_kind=as_kind)
+        if ok:
+            sent.append(f"{target.agent}:{short(target)}")
+        else:
+            errors.append(f"{target.agent}:{short(target)} ({msg})")
+    if not sent:
+        return False, "; ".join(errors)
+    summary = f"broadcast to {len(sent)}: {', '.join(sent)}"
+    if errors:
+        summary += f"; skipped {len(errors)}"
+    return True, summary
+
+
+def _save_claims(claims: dict[str, dict]) -> None:
+    CLAIMS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CLAIMS_PATH.write_text(json.dumps(claims, indent=2), encoding="utf-8")
+
+
+def load_claims() -> dict[str, dict]:
+    """Load active file/dir claims, pruning expired or dead-session claims."""
+    try:
+        raw = json.loads(CLAIMS_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+    except (OSError, ValueError):
+        return {}
+    live_ids = {a.session_id for a in live_agents()}
+    now = time.time()
+    pruned = {
+        p: c for p, c in raw.items()
+        if isinstance(c, dict)
+        and c.get("session_id") in live_ids
+        and (now - float(c.get("ts", 0))) < CLAIM_TTL
+    }
+    if len(pruned) != len(raw):
+        try:
+            _save_claims(pruned)
+        except OSError:
+            pass
+    return pruned
+
+
+def _paths_overlap(a: str, b: str) -> bool:
+    pa, pb = Path(a), Path(b)
+    return pa == pb or pa in pb.parents or pb in pa.parents
+
+
+def claim_paths(paths: list[str], as_kind: str | None = None) -> tuple[bool, str]:
+    """Claim one or more file/directory paths for the calling agent."""
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    if me is None:
+        return False, "could not identify calling agent (pass --as claude|copilot|agy)"
+    claims = load_claims()
+    claimed: list[str] = []
+    for raw_p in paths:
+        rp = os.path.realpath(raw_p)
+        for existing_p, info in claims.items():
+            if info.get("session_id") != me.session_id and _paths_overlap(rp, existing_p):
+                return False, (
+                    f"conflict: {raw_p} overlaps with {existing_p} claimed by "
+                    f"{info.get('agent', '?')}:{str(info.get('session_id', ''))[:8]}"
+                )
+        claims[rp] = {
+            "session_id": me.session_id,
+            "agent": me.agent,
+            "project": me.project_name,
+            "ts": time.time(),
+        }
+        claimed.append(raw_p)
+    _save_claims(claims)
+    return True, f"claimed for {me.agent}:{short(me)}: {', '.join(claimed)}"
+
+
+def release_paths(paths: list[str], as_kind: str | None = None, release_all: bool = False) -> tuple[bool, str]:
+    """Release file/dir claims held by the calling agent."""
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    if me is None:
+        return False, "could not identify calling agent (pass --as claude|copilot|agy)"
+    claims = load_claims()
+    removed: list[str] = []
+    if release_all:
+        for p in list(claims.keys()):
+            if claims[p].get("session_id") == me.session_id:
+                claims.pop(p)
+                removed.append(p)
+    else:
+        for raw_p in paths:
+            rp = os.path.realpath(raw_p)
+            if rp in claims and claims[rp].get("session_id") == me.session_id:
+                claims.pop(rp)
+                removed.append(raw_p)
+    _save_claims(claims)
+    return True, f"released {len(removed)} claim(s)"
+
+
+def handoff(
+    spec: str,
+    summary: str,
+    files: list[str] | None = None,
+    as_kind: str | None = None,
+) -> tuple[bool, str]:
+    """Structured handoff to *spec*, transferring any matching file claims."""
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    target, err = find_target(agents, spec, me)
+    if target is None:
+        return False, err
+
+    files = files or []
+    # Transfer claims for handed-off files
+    if files and me:
+        claims = load_claims()
+        changed = False
+        for f in files:
+            rp = os.path.realpath(f)
+            if rp in claims and claims[rp].get("session_id") == me.session_id:
+                claims[rp] = {
+                    "session_id": target.session_id,
+                    "agent": target.agent,
+                    "project": target.project_name,
+                    "ts": time.time(),
+                }
+                changed = True
+        if changed:
+            _save_claims(claims)
+
+    who = f"{me.agent}:{short(me)}@{me.project_name}" if me else "another agent"
+    file_part = f" [files: {', '.join(files)}]" if files else ""
+    msg = f"[handoff]{file_part} {summary.strip()}"
+    ok, res = send(target.session_id, msg, as_kind=as_kind)
+    if ok:
+        return True, f"handed off to {target.agent}:{short(target)}@{target.project_name}"
+    return False, f"handoff failed ({who}): {res}"
+
+
+def detect_conflicts(agents: list[AgentState]) -> set[str]:
+    """Return session_ids of live agents touching overlapping dirty files or another agent's claim."""
+    from canopy.features import git_diff_summary
+
+    live = [a for a in agents if not a.ended and a.cwd]
+    if len(live) < 2:
+        return set()
+
+    claims = load_claims()
+    conflicts: set[str] = set()
+    file_owners: dict[str, set[str]] = {}
+
+    for a in live:
+        _, _, dirty = git_diff_summary(a.cwd)
+        for rel in dirty:
+            abs_p = os.path.realpath(os.path.join(a.cwd, rel))
+            file_owners.setdefault(abs_p, set()).add(a.session_id)
+            for claim_p, info in claims.items():
+                cid = info.get("session_id", "")
+                if cid and cid != a.session_id and _paths_overlap(abs_p, claim_p):
+                    conflicts.add(a.session_id)
+                    conflicts.add(cid)
+
+    for sids in file_owners.values():
+        if len(sids) > 1:
+            conflicts.update(sids)
+    return conflicts
+
+
+def spawn_agent(
+    agent_spec: str,
+    directory: str | None = None,
+    worktree: bool = False,
+    prompt: str | None = None,
+    as_kind: str | None = None,
+    oneshot: bool = False,
+) -> tuple[bool, str]:
+    """Spawn another agent (Claude, Copilot, or Antigravity) from any running agent or CLI."""
+    import shlex
+    import shutil
+    from canopy.agents import kind, launch_command
+    from canopy.features import create_worktree_dir, spawn_window, workspace_exists
+
+    key = kind_of(agent_spec)
+    if key not in ("claude", "copilot", "antigravity"):
+        return False, f"unknown agent '{agent_spec}' (choose: claude, copilot, agy)"
+
+    cmd = launch_command(key)
+    if not cmd:
+        k = kind(key)
+        return False, f"{k.label} is not installed ({k.install_hint})"
+
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    base_dir = os.path.realpath(directory or (me.cwd if me and me.cwd else os.getcwd()))
+    if not Path(base_dir).is_dir():
+        return False, f"not a directory: {base_dir}"
+
+    target_dir = create_worktree_dir(base_dir, key) if worktree else base_dir
+    init_dir(target_dir)
+
+    launch_cmd = cmd
+    if prompt:
+        clean_prompt = " ".join(prompt.split())
+        if clean_prompt:
+            if oneshot:
+                clean_prompt += " When done and after sending your reply, run /exit to close this session."
+            if me:
+                who_tag = f"{me.agent}:{short(me)}@{me.project_name}"
+                tagged = f'[canopy msg from {who_tag}] (reply: canopy send {short(me)} "...") {clean_prompt}'
+            else:
+                tagged = clean_prompt
+            if key == "claude":
+                launch_cmd = f"{cmd} {shlex.quote(tagged)}"
+            else:
+                launch_cmd = f"{cmd} -i {shlex.quote(tagged)}"
+
+    env = {"CANOPY_PARENT_ID": me.session_id} if me else None
+    pane = ""
+    tmux_target = ""
+    if workspace_exists():
+        pane = spawn_window(target_dir, launch_cmd, env=env)
+        tmux_target = pane
+    elif shutil.which("tmux"):
+        sess = f"canopy-{key}-{os.getpid()}"
+        tm_args = ["tmux", "new-session", "-d", "-s", sess, "-c", target_dir]
+        if env and env.get("CANOPY_PARENT_ID"):
+            tm_args += ["-e", f"CANOPY_PARENT_ID={env['CANOPY_PARENT_ID']}"]
+        tm_args.append(launch_cmd)
+        r = subprocess.run(tm_args, capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            tmux_target = sess
+
+    if not tmux_target:
+        return False, f"could not spawn {key} in tmux (is tmux installed?)"
+
+    who = f"{me.agent}:{short(me)}" if me else "cli"
+    log_message({
+        "ts": time.time(),
+        "from": me.agent if me else "cli",
+        "from_id": me.session_id if me else "",
+        "from_name": me.project_name if me else "",
+        "to": key,
+        "to_id": "",
+        "to_name": Path(target_dir).name,
+        "text": f"[spawned by {who}] {prompt or '(interactive)'}",
+    })
+    return True, f"spawned {kind(key).label} in {target_dir} (tmux: {tmux_target})"
+
+
+def close_agent(spec: str, force: bool = False, as_kind: str | None = None) -> tuple[bool, str]:
+    """Cleanly close a spawned/running agent via `/exit` (or kill its tmux pane with *force*)."""
+    from canopy.deliver import type_into_tmux
+    from canopy.features import find_pane_id
+
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    target, err = find_target(agents, spec, me)
+    if target is None:
+        return False, err
+
+    if force:
+        pane = find_pane_id(target)
+        if pane:
+            subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True, timeout=5)
+        StateManager().remove_session(target.session_id)
+        return True, f"force-closed {target.agent}:{short(target)}"
+
+    if type_into_tmux(target, "/exit", True):
+        return True, f"sent /exit to {target.agent}:{short(target)}"
+
+    pane = find_pane_id(target)
+    if pane:
+        subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True, timeout=5)
+        StateManager().remove_session(target.session_id)
+        return True, f"closed tmux pane for {target.agent}:{short(target)}"
+    return False, f"could not reach {target.agent}:{short(target)} in tmux (pass --force to remove state)"
 
 
 def who_lines() -> list[str]:

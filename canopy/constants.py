@@ -49,6 +49,13 @@ STATUS_DISPLAY: dict[AgentStatus, tuple[str, str, str]] = {
     AgentStatus.ERROR:              ("[X]", "ERR",  THEME["pink"]),
 }
 
+# Per-agent ASCII badge, display name, hex color (exact 2-cell width)
+AGENT_ICONS: dict[str, tuple[str, str, str]] = {
+    "claude":      ("CC", "Claude",      THEME["accent"]),
+    "copilot":     ("CP", "Copilot",     THEME["cyan"]),
+    "antigravity": ("AG", "Antigravity", THEME["pink"]),
+}
+
 # Statuses that need user attention (used by "jump to next red")
 ATTENTION_STATUSES = frozenset({
     AgentStatus.WAITING_PERMISSION,
@@ -98,6 +105,15 @@ _MODEL_CAPACITY: dict[str, int] = {
     "claude-3-5-sonnet": 200_000,
     "claude-3-5-haiku": 200_000,
     "claude-3-opus": 200_000,
+    "gpt-4o": 128_000,
+    "gpt-4.1": 1_000_000,
+    "gpt-5": 400_000,
+    "gpt-6": 400_000,
+    "o3": 200_000,
+    "o4": 200_000,
+    "gemini-2": 1_000_000,
+    "gemini-3": 1_000_000,
+    "gemini-4": 1_000_000,
 }
 
 
@@ -107,8 +123,9 @@ def model_context_capacity(model: str) -> int:
     Matches against known prefixes, falling back to CONTEXT_WINDOW_CAPACITY.
     """
     if model:
+        low = model.lower()
         for prefix, capacity in _MODEL_CAPACITY.items():
-            if model.startswith(prefix):
+            if low.startswith(prefix):
                 return capacity
     return CONTEXT_WINDOW_CAPACITY
 

@@ -72,13 +72,13 @@ class ContextFooter(Static):
             def k(key, label, last=False):
                 text.append(f" [{key}]", style=f"bold {CYAN}")
                 text.append(f" {label}", style=f"{GREY}")
-            k("j/k", "move"); k("1-0", "select"); k("\u2192", "jump to agent"); k("d", "details")
+            k("j/k", "move"); k("1-0", "select"); k("/", "filter"); k("\u2192", "jump to agent"); k("d", "details")
             k("?", "all keys"); k("q", "quit")
             text.append("\n")
-            k("T", "new session"); k("B", "git worktree"); k("C", "compact"); k("E", "nickname")
+            k("T", "new session"); k("B", "git worktree"); k("P", "preset"); k("C", "compact"); k("E", "nickname")
             k("G", "group by"); k("!", "yolo")
             text.append("\n")
-            k("M", "message"); k("H", "history"); k("U", "budget"); k("K", "kill"); k("Z", "restart"); k("O", "open VS Code"); k("A", "adopt all")
+            k("M", "message"); k("L", "collab"); k("H", "history"); k("U", "budget"); k("K", "kill"); k("Z", "restart"); k("O", "open VS Code"); k("A", "adopt all")
             text.append("\n")
             k("Tab", "focus stage"); k("F2", "back to dashboard"); k("F3/F4", "prev/next agent")
 

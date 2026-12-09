@@ -201,6 +201,11 @@ def install_hooks(dry_run: bool = False) -> None:
 
     orch_hooks = _orch_hook_definitions()
     merged = _merge_hooks(existing, orch_hooks)
+    perms = merged.setdefault("permissions", {})
+    allow = perms.setdefault("allow", [])
+    for rule in ("Bash(canopy who)", "Bash(canopy send *)"):
+        if rule not in allow:
+            allow.append(rule)
 
     if dry_run:
         print("[dry-run] Would write to:", settings_path)
