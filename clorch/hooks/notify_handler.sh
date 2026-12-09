@@ -24,8 +24,13 @@ _escape_applescript() {
 STATE_DIR="${CLORCH_STATE_DIR:-/tmp/clorch/state}"
 mkdir -p "$STATE_DIR"
 
-# Read JSON from stdin
-INPUT_JSON="$(cat)"
+# shellcheck source=_normalize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_normalize.sh"
+
+# Read JSON from stdin (normalised to Claude's shape for Copilot)
+RAW_INPUT="$(cat)"
+debug_trace "$RAW_INPUT"
+INPUT_JSON="$(normalize_input "$RAW_INPUT")"
 
 # Extract session_id — bail out if missing or invalid
 SESSION_ID="$(echo "$INPUT_JSON" | jq -r '.session_id // empty')"
@@ -47,9 +52,10 @@ MESSAGE="$(echo "$INPUT_JSON" | jq -r '.message // ""')"
 NEW_STATUS=""
 MESSAGE_LOWER="$(echo "$MESSAGE" | tr '[:upper:]' '[:lower:]')"
 
-if [[ "$MESSAGE_LOWER" == *"permission"* ]]; then
+NTYPE="$(echo "$INPUT_JSON" | jq -r '.notification_type // empty')"
+if [[ "$NTYPE" == "permission_prompt" || "$MESSAGE_LOWER" == *"permission"* ]]; then
     NEW_STATUS="WAITING_PERMISSION"
-elif [[ "$MESSAGE_LOWER" == *"question"* || "$MESSAGE_LOWER" == *"input"* || "$MESSAGE_LOWER" == *"answer"* || "$MESSAGE_LOWER" == *"elicitation"* ]]; then
+elif [[ "$NTYPE" == "elicitation_dialog" || "$MESSAGE_LOWER" == *"question"* || "$MESSAGE_LOWER" == *"input"* || "$MESSAGE_LOWER" == *"answer"* || "$MESSAGE_LOWER" == *"elicitation"* ]]; then
     NEW_STATUS="WAITING_ANSWER"
 fi
 
@@ -65,10 +71,12 @@ fi
 CWD_FROM_INPUT="$(echo "$INPUT_JSON" | jq -r '.cwd // empty')"
 CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
     --arg sid "$SESSION_ID" \
+    --arg agent "$AGENT" \
     --arg cwd "${CWD_FROM_INPUT:-}" \
     --arg now "$NOW" \
     '
     if .session_id == null or .session_id == "" then .session_id = $sid else . end |
+    if .agent == null or .agent == "" then .agent = $agent else . end |
     if (.cwd == null or .cwd == "") and $cwd != "" then .cwd = $cwd else . end |
     if (.project_name == null or .project_name == "") and $cwd != "" then .project_name = ($cwd | split("/") | last) else . end |
     if .started_at == null or .started_at == "" then .started_at = $now else . end |
@@ -116,7 +124,7 @@ if [[ ${#DISPLAY_MSG} -gt 100 ]]; then
 fi
 
 # Derive project name for notification title
-PROJECT_NAME="$(echo "$CURRENT_STATE" | jq -r '.project_name // "Claude"')"
+PROJECT_NAME="$(echo "$CURRENT_STATE" | jq -r '.project_name // "Agent"')"
 
 # Send terminal bell
 printf '\a'

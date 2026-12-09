@@ -393,7 +393,10 @@ class SessionRow(ListItem):
 
         # Col 3a: Session name (fixed 30 chars) + separator (1)
         if "session" in cols:
-            sess = (agent.session_name or "")[:self._COL_SESSION]
+            sess = (agent.session_name or "")
+            if agent.agent_label:
+                sess = f"[{agent.agent_label}] {sess}"
+            sess = sess[:self._COL_SESSION]
             text.append(
                 f"{sess:<{self._COL_SESSION}s}"[:self._COL_SESSION],
                 style=palette.secondary_italic,

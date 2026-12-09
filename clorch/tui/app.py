@@ -82,6 +82,62 @@ class PromptScreen(ModalScreen[str | None]):
             event.prevent_default()
 
 
+class AgentPickerScreen(ModalScreen[str | None]):
+    """Choose which agent to start: Claude, Copilot or Antigravity."""
+
+    DEFAULT_CSS = """
+    AgentPickerScreen { align: center middle; }
+    AgentPickerScreen > Vertical { width: 50; height: auto; border: solid; padding: 1 2; }
+    AgentPickerScreen Label { margin-bottom: 1; text-style: bold; }
+    AgentPickerScreen OptionList { height: auto; border: none; }
+    """
+
+    def __init__(self, title: str, default: str = "claude") -> None:
+        super().__init__()
+        self._title = title
+        self._default = default
+
+    def compose(self) -> ComposeResult:
+        from textual.widgets import OptionList
+        from textual.widgets.option_list import Option
+        from clorch.agents import KINDS, launch_command
+
+        with Vertical():
+            yield Label(self._title)
+            yield OptionList(*[
+                Option(
+                    f"[{k.hotkey}] {k.label}"
+                    + ("" if launch_command(k.key) else "  (not installed)"),
+                    id=k.key,
+                )
+                for k in KINDS
+            ])
+            yield Label("enter select \u00b7 esc cancel")
+
+    def on_mount(self) -> None:
+        from textual.widgets import OptionList
+        from clorch.agents import KINDS
+
+        ol = self.query_one(OptionList)
+        ol.highlighted = next((i for i, k in enumerate(KINDS) if k.key == self._default), 0)
+        ol.focus()
+
+    def on_option_list_option_selected(self, event) -> None:
+        self.dismiss(event.option.id)
+
+    def on_key(self, event: Key) -> None:
+        from clorch.agents import KINDS
+
+        if event.key == "escape":
+            self.dismiss(None)
+            event.prevent_default()
+            return
+        k = next((k for k in KINDS if k.hotkey == event.key), None)
+        if k:
+            self.dismiss(k.key)
+            event.prevent_default()
+
+
 class HistoryScreen(ModalScreen[None]):
     """Cost per day / project for the last week."""
 
@@ -168,7 +224,7 @@ class HelpScreen(ModalScreen[None]):
         text.append("CANOPY EXTRAS\n", style=f"bold {YELLOW}")
         for k, d in (("T", "New Claude session in a new Warp tab"),
                      ("B", "New session on a fresh git worktree"),
-                     ("C", "Send /compact to selected agent (tmux)"),
+                     ("C", "Send /compact to the selected agent (Claude, Copilot, Antigravity; tmux)"),
                      ("E", "Nickname the selected agent (- clears)"),
                      ("G", "Group by terminal / parent folder")):
             text.append(f"  [{k}]", style=f"bold {CYAN}")
@@ -967,9 +1023,9 @@ class OrchestratorApp(App):
 
     def _open_in_warp(self, agent: AgentState) -> bool:
         """Open a new Warp tab that resumes this exact Claude session."""
-        if not agent.cwd or not agent.session_id:
+        if not agent.cwd or not agent.session_id or not agent.resume_command:
             return False
-        return self._warp_launch(agent.cwd, f"claude --resume {agent.session_id}")
+        return self._warp_launch(agent.cwd, agent.resume_command)
 
     def _warp_launch(self, cwd: str, command: str) -> bool:
         from clorch.features import spawn_window, workspace_exists
@@ -1007,7 +1063,29 @@ class OrchestratorApp(App):
         else:
             self.notify(f"{label}: started in a new Warp tab")
 
+    def _pick_agent(self, title: str, then) -> None:
+        """Ask which agent to start; call then(command, label) for an installed choice."""
+        from clorch.agents import kind, launch_command
+
+        def on_pick(key: str | None) -> None:
+            if not key:
+                return
+            cmd = launch_command(key)
+            if not cmd:
+                k = kind(key)
+                self.notify(f"{k.label} isn't installed ({k.install_hint})",
+                            severity="error", timeout=10)
+                return
+            self._last_agent_kind = key
+            then(cmd, kind(key).label)
+
+        self.push_screen(
+            AgentPickerScreen(title, getattr(self, "_last_agent_kind", "claude")), on_pick)
+
     def _prompt_new_session(self) -> None:
+        self._pick_agent("New session \u2014 which agent?", self._prompt_new_session_folder)
+
+    def _prompt_new_session_folder(self, command: str, label: str) -> None:
         from pathlib import Path
 
         def on_folder(value: str | None) -> None:
@@ -1017,17 +1095,20 @@ class OrchestratorApp(App):
             if not folder.is_dir():
                 self.notify(f"Not a folder: {folder}", severity="error")
                 return
-            if self._warp_launch(str(folder), "claude"):
-                self._announce_warp(folder.name)
+            if self._warp_launch(str(folder), command):
+                self._announce_warp(f"{folder.name} ({label})")
             else:
                 self.notify("Could not open Warp", severity="error")
 
         self.push_screen(
-            PromptScreen("New Claude session \u2014 folder:", value=self._default_folder()),
+            PromptScreen(f"New {label} session \u2014 folder:", value=self._default_folder()),
             on_folder,
         )
 
     def _prompt_worktree(self) -> None:
+        self._pick_agent("New worktree \u2014 which agent?", self._prompt_worktree_folder)
+
+    def _prompt_worktree_folder(self, command: str, label: str) -> None:
         from pathlib import Path
 
         def on_branch(folder: Path, branch: str | None) -> None:
@@ -1037,8 +1118,8 @@ class OrchestratorApp(App):
             if not path:
                 self.notify(f"git worktree failed: {msg}", severity="error", timeout=10)
                 return
-            if self._warp_launch(path, "claude"):
-                self._announce_warp(f"worktree {branch}")
+            if self._warp_launch(path, command):
+                self._announce_warp(f"worktree {branch} ({label})")
             else:
                 self.notify("Could not open Warp", severity="error")
 
@@ -1146,6 +1227,10 @@ class OrchestratorApp(App):
         from clorch.features import spawn_window
 
         name = agent.project_name or agent.session_id[:12]
+        if not agent.resume_command:
+            self.notify(f"{name}: {agent.agent} sessions can't be resumed by id, so it "
+                        "can't be moved into the workspace", severity="warning")
+            return
         if agent.status == AgentStatus.WORKING and not confirmed:
             def on_result(v: str | None) -> None:
                 if (v or "").strip().lower() == "y":
@@ -1154,7 +1239,9 @@ class OrchestratorApp(App):
                 f"{name} is working. Interrupt and move it? type y", "y"), on_result)
             return
         from clorch.features import find_pane_id as _fp
-        if agent.pid and not _fp(agent):  # only stop the original if no workspace copy exists
+        # Copilot/Antigravity hooks run under a process shared by the whole editor/app
+        # (`copilot-runtime`, `agy --hub`): never kill it. Only Claude sessions own their pid.
+        if agent.agent == "claude" and agent.pid and not _fp(agent):  # only stop the original if no workspace copy exists
             try:
                 os.kill(agent.pid, signal.SIGTERM)
                 for _ in range(20):  # wait up to 3s for it to exit
@@ -1167,7 +1254,7 @@ class OrchestratorApp(App):
                 pass
         from clorch.features import find_pane_id, stage_pane
         existing = find_pane_id(agent)  # never start a second copy of the same session
-        pane = existing or spawn_window(agent.cwd or ".", f"claude --resume {agent.session_id}")
+        pane = existing or spawn_window(agent.cwd or ".", agent.resume_command)
         if pane:
             shown = stage and stage_pane(pane)
             if shown:
@@ -1185,7 +1272,7 @@ class OrchestratorApp(App):
         if not workspace_exists():
             self.notify("Start the dashboard with `canopy` first", severity="warning")
             return
-        todo = [a for a in self._last_agents if not find_pane_id(a)]
+        todo = [a for a in self._last_agents if a.resume_command and not find_pane_id(a)]
         if not todo:
             self.notify("All agents are already in tmux")
             return
@@ -1307,19 +1394,21 @@ class OrchestratorApp(App):
             self.notify("No agent selected", severity="warning")
             return
         name = agent.project_name or agent.session_id[:12]
-        how = self._type_into(agent, "/compact")
+        cmd = agent.compact_command
+        how = self._type_into(agent, cmd)
         if how:
-            self.notify(f"{name}: sent /compact ({how})")
+            self.notify(f"{name}: sent {cmd} ({how})")
             return
-        # Not in tmux: we cannot type into another terminal. Copy for easy paste.
+        # Not in tmux (e.g. an editor panel): we cannot type into it. Copy for easy paste.
         import subprocess
 
         try:
-            subprocess.run(["pbcopy"], input="/compact", text=True, timeout=3)
+            subprocess.run(["pbcopy"], input=cmd, text=True, timeout=3)
         except (OSError, subprocess.SubprocessError):
             pass
-        self.notify(f"{name} isn't in tmux \u2014 /compact copied to clipboard; press \u2192 to jump, \u2318V, Enter",
-                    severity="warning", timeout=8)
+        self.notify(f"{name} isn't in tmux \u2014 {cmd} copied to the clipboard. Paste it into the "
+                    f"{agent.agent} chat, or press \u2192 to move the session into the workspace "
+                    "so [C] can send it", severity="warning", timeout=10)
 
     def _rename_selected_agent(self) -> None:
         agent = self.query_one("#session-list", SessionList).get_selected_agent()
@@ -1560,6 +1649,21 @@ class OrchestratorApp(App):
                 n += 1
         return (total, n)
 
+    def _extra_quotas(self) -> dict:
+        """Cached Antigravity / Copilot quota for agents that are installed or in use."""
+        from clorch.agents import agy_path
+        from clorch.quota import QuotaPoller
+
+        if getattr(self, "_quota_poller", None) is None:
+            self._quota_poller = QuotaPoller()
+        seen = {a.agent for a in self._last_agents}
+        out: dict = {}
+        if "antigravity" in seen or agy_path():
+            out["antigravity"] = self._quota_poller.get("antigravity")
+        if "copilot" in seen:
+            out["copilot"] = self._quota_poller.get("copilot")
+        return out
+
     def _poll_usage(self) -> None:
         """Poll Claude Code JSONL logs for token usage and cost data."""
         from clorch.usage.tracker import UsageTracker
@@ -1598,6 +1702,7 @@ class OrchestratorApp(App):
             self._forecast.add(limits)
             hb.set_forecast(self._forecast)
             hb.update_limits(limits)
+            hb.update_quotas(self._extra_quotas())
             self._check_context_alerts()
             self._update_ledger()
             hb.update_usage(self._usage_summary)

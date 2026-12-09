@@ -30,6 +30,7 @@ class HeaderBar(Static):
         self._usage: object | None = None  # UsageSummary, lazy import
         self._limits: dict | None = None  # plan rate limits (see clorch.limits)
         self._forecast = None  # clorch.extras.LimitsForecast
+        self._quotas: dict[str, dict | None] = {}  # extra agents, see clorch.quota
         # tools/min tracking
         self._prev_total_tools: int = 0
         self._prev_time: float = time.monotonic()
@@ -61,6 +62,11 @@ class HeaderBar(Static):
     def update_limits(self, limits: dict | None) -> None:
         """Update plan rate-limit data (5h / weekly) shown on line 2."""
         self._limits = limits
+        self._refresh_display()
+
+    def update_quotas(self, quotas: dict[str, dict | None]) -> None:
+        """Quota for Antigravity / Copilot (see clorch.quota), one header line each."""
+        self._quotas = quotas
         self._refresh_display()
 
     @staticmethod
@@ -123,6 +129,43 @@ class HeaderBar(Static):
         if not shown:
             text.append("no data yet \u2014 run `clorch limits-setup`, then send a message in Claude Code",
                         style="dim")
+
+    _QUOTA_LINES = (
+        ("antigravity", "AGY", (("five_hour", "5h"), ("seven_day", "Week")),
+         "no data \u2014 is `agy` signed in?"),
+        ("copilot", "COPILOT", (("month", "Month"),),
+         "no data \u2014 set CANOPY_COPILOT_TOKEN to show premium requests"),
+    )
+
+    def _render_quota_lines(self, text: Text) -> None:
+        for agent, tag, windows, empty_hint in self._QUOTA_LINES:
+            if agent not in self._quotas:
+                continue
+            data = self._quotas.get(agent)
+            text.append("\n")
+            text.append(f" {tag:<7} ", style=f"bold {CYAN}")
+            shown = False
+            for key, label in windows:
+                w = (data or {}).get(key)
+                if not isinstance(w, dict) or w.get("used_percentage") is None:
+                    continue
+                pct = float(w["used_percentage"])
+                color = GREEN if pct < 60 else YELLOW if pct < 85 else RED
+                filled = max(0, min(10, round(pct / 10)))
+                if shown:
+                    text.append(" \u2502 ", style=f"dim {GREY}")
+                text.append(f"{label} ", style="dim")
+                text.append("\u2588" * filled, style=color)
+                text.append("\u2591" * (10 - filled), style=f"dim {GREY}")
+                text.append(f" {pct:.0f}%", style=f"bold {color}")
+                if w.get("detail") and key == "month":
+                    text.append(f" ({w['detail']})", style="dim")
+                reset = self._fmt_reset(w.get("resets_at"))
+                if reset:
+                    text.append(f" resets {reset}", style="dim")
+                shown = True
+            if not shown:
+                text.append(empty_hint, style="dim")
 
     def update_summary(self, summary: StatusSummary) -> None:
         self._summary = summary
@@ -196,6 +239,7 @@ class HeaderBar(Static):
             self._render_usage_inline(text, self._usage)
 
         self._render_limits_line(text)
+        self._render_quota_lines(text)
         self.update(text)
 
     @staticmethod

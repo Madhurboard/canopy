@@ -6,7 +6,7 @@
 
 Canopy is a terminal UI that shows every running [Claude Code](https://docs.claude.com/en/docs/claude-code) session in one place: what each agent is doing, what it costs, how full its context is, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once, especially from [Warp](https://www.warp.dev).
 
-![Canopy dashboard (demo data)](docs/screenshot.svg)
+<p align="center"><img src="docs/screenshot.png" alt="Canopy dashboard (demo data)" width="900"></p>
 
 > Status: personal project, alpha quality. macOS + Warp is the best-tested setup. The core dashboard and tmux features also work on Linux.
 
@@ -58,6 +58,21 @@ canopy init        # adds hooks to ~/.claude/settings.json (backs up first)
 
 Restart any running Claude Code sessions so they pick the hooks up. `canopy uninstall` removes them.
 
+#### GitHub Copilot CLI and Google Antigravity CLI
+
+Canopy can also track [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/hooks) and Antigravity CLI sessions next to your Claude ones (tagged `[COPILOT]` / `[AGY]`):
+
+```bash
+canopy init --agent copilot --agent antigravity   # or: --agent all
+canopy uninstall --agent copilot                  # removes only Canopy's hooks
+```
+
+- Copilot: writes `~/.copilot/hooks/canopy.json` (a file Canopy owns). Status, tools, permission prompts and notifications all work; sessions can be resumed into the workspace (the VS Code copy is left running).
+- Antigravity: adds a `canopy` entry to `~/.gemini/config/hooks.json` (your other hooks are kept, with a backup). It has no permission/notification event, so you get WORK/IDLE/ERR but no `PERM`/`WAIT`. `→` resumes the conversation in the workspace with `agy --app_data_dir=antigravity --conversation <id>`; the app/IDE's own `agy --hub` process is left running (it serves every conversation), so the original panel stays open.
+- **Quota per agent:** the header shows one line per agent. Claude's 5-hour/weekly limits as before; **AGY** shows your Antigravity 5-hour and weekly quota (from `agy usage`, no setup); **COPILOT** shows premium requests used this month, but only if you set `CANOPY_COPILOT_TOKEN` to a GitHub token (Canopy never searches your keychain or other tools' files for one).
+- **Compact:** `C` sends `/compact` to the selected agent (Claude, Copilot CLI or Antigravity) when it runs in tmux / the workspace; otherwise the command is copied to your clipboard.
+- Cost and context % are still Claude-only. Approve/deny keys (`y`/`n`) rely on tmux and are not verified for these agents.
+
 ### 2. (Optional) Show your plan limits
 
 Claude Code passes rate-limit info to the status line. This wraps your existing status line so Canopy can read it too:
@@ -86,8 +101,8 @@ Press `?` in the app for the full list. The essentials:
 | `y` / `n` / `Y` | Approve / deny / approve all permission requests |
 | `!` | YOLO mode (auto-approve) |
 | `→` | Show agent on the stage (workspace) / jump to its tab |
-| `T` | New session (workspace window, or Warp tab) |
-| `B` | New session on a fresh git worktree |
+| `T` | New session: pick Claude / Copilot / Antigravity (`c`/`p`/`a` or arrows + Enter), then the folder |
+| `B` | New session on a fresh git worktree (same agent picker) |
 | `M` | Message the selected agent |
 | `C` | Send `/compact` |
 | `E` | Nickname the agent (`-` clears) |

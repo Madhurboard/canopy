@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import stat
 import time
@@ -15,6 +16,8 @@ log = logging.getLogger(__name__)
 
 # Marker substring used to identify hooks that belong to clorch.
 _ORCH_MARKER = "clorch/hooks/"
+
+_SCRIPTS = ("event_handler.sh", "notify_handler.sh", "_normalize.sh")
 
 # All event types that Claude Code supports.
 _HOOK_EVENTS = (
@@ -77,7 +80,7 @@ def _copy_hook_scripts() -> None:
     HOOKS_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     source_dir = _hook_scripts_source_dir()
-    for script_name in ("event_handler.sh", "notify_handler.sh"):
+    for script_name in _SCRIPTS:
         src = source_dir / script_name
         dst = HOOKS_DATA_DIR / script_name
         if not src.is_file():
@@ -97,7 +100,7 @@ def ensure_hooks_synced() -> None:
     Only copies when the installed script differs from the bundled one.
     """
     source_dir = _hook_scripts_source_dir()
-    for script_name in ("event_handler.sh", "notify_handler.sh"):
+    for script_name in _SCRIPTS:
         src = source_dir / script_name
         dst = HOOKS_DATA_DIR / script_name
         if not src.is_file():
@@ -278,7 +281,7 @@ def uninstall_hooks() -> None:
 
     # Optionally clean up installed scripts.
     if HOOKS_DATA_DIR.is_dir():
-        for script in ("event_handler.sh", "notify_handler.sh"):
+        for script in _SCRIPTS:
             script_path = HOOKS_DATA_DIR / script
             if script_path.is_file():
                 script_path.unlink()
@@ -290,3 +293,99 @@ def uninstall_hooks() -> None:
             pass  # Directory not empty or other scripts present -- leave it.
 
     print("Done.")
+
+
+# ------------------------------------------------------------------
+# GitHub Copilot CLI and Google Antigravity CLI
+# ------------------------------------------------------------------
+# Both tools load hooks from a standalone file, so we own that file outright:
+# install = write it, uninstall = delete it. Nothing of the user's is merged.
+
+COPILOT_HOOKS_PATH = (
+    Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot") / "hooks" / "canopy.json"
+)
+ANTIGRAVITY_HOOKS_PATH = Path.home() / ".gemini" / "config" / "hooks.json"
+_ANTIGRAVITY_KEY = "canopy"
+
+# PascalCase event names make Copilot send Claude-style snake_case payloads.
+_COPILOT_EVENTS = (
+    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "PostToolUseFailure", "Stop", "PreCompact", "PermissionRequest",
+)
+
+
+def _copilot_hook_definitions() -> dict:
+    def entry(event: str, script: str = "event_handler.sh") -> dict:
+        # "; exit 0": Copilot fails closed (denies the tool) on a non-zero hook exit.
+        cmd = f"CLORCH_AGENT=copilot CLORCH_EVENT={event} {HOOKS_DATA_DIR}/{script}; exit 0"
+        return {"type": "command", "bash": cmd, "timeoutSec": 10}
+
+    hooks = {event: [entry(event)] for event in _COPILOT_EVENTS}
+    hooks["notification"] = [entry("Notification", "notify_handler.sh")]
+    return {"version": 1, "hooks": hooks}
+
+
+def _antigravity_hook_definition() -> dict:
+    def cmd(event: str) -> str:
+        return f"CLORCH_AGENT=antigravity CLORCH_EVENT={event} {HOOKS_DATA_DIR}/event_handler.sh"
+
+    def handler(event: str) -> dict:
+        return {"type": "command", "command": cmd(event), "timeout": 10}
+
+    return {
+        "SessionStart": [handler("SessionStart")],
+        "PreToolUse": [{"matcher": "", "hooks": [handler("PreToolUse")]}],
+        "PostToolUse": [{"matcher": "", "hooks": [handler("PostToolUse")]}],
+        # A new model invocation == the agent is working on a prompt.
+        "PreInvocation": [handler("UserPromptSubmit")],
+        "Stop": [handler("Stop")],
+    }
+
+
+def _write_json_with_backup(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        backup = path.with_name(f"{path.name}.bak.{int(time.time())}")
+        shutil.copy2(path, backup)
+        print(f"Backup: {backup}")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"Updated: {path}")
+
+
+def install_extra_hooks(agents: tuple[str, ...], dry_run: bool = False) -> None:
+    """Install hooks for ``copilot`` and/or ``antigravity``."""
+    if not shutil.which("jq"):
+        print("Error: 'jq' is required but not found on PATH.")
+        print("Install it with: brew install jq")
+        return
+
+    plans: list[tuple[Path, dict]] = []
+    if "copilot" in agents:
+        plans.append((COPILOT_HOOKS_PATH, _copilot_hook_definitions()))
+    if "antigravity" in agents:
+        path = ANTIGRAVITY_HOOKS_PATH
+        existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        existing[_ANTIGRAVITY_KEY] = _antigravity_hook_definition()
+        plans.append((path, existing))
+
+    for path, data in plans:
+        if dry_run:
+            print(f"[dry-run] Would write to: {path}")
+            print(json.dumps(data, indent=2))
+        else:
+            _write_json_with_backup(path, data)
+    if not dry_run:
+        _copy_hook_scripts()
+        print(f"Hook scripts installed to: {HOOKS_DATA_DIR}")
+        print("Restart running Copilot / Antigravity sessions to load the hooks.")
+
+
+def uninstall_extra_hooks(agents: tuple[str, ...]) -> None:
+    if "copilot" in agents and COPILOT_HOOKS_PATH.is_file():
+        COPILOT_HOOKS_PATH.unlink()
+        print(f"Removed {COPILOT_HOOKS_PATH}")
+    if "antigravity" in agents and ANTIGRAVITY_HOOKS_PATH.is_file():
+        data = json.loads(ANTIGRAVITY_HOOKS_PATH.read_text(encoding="utf-8"))
+        if data.pop(_ANTIGRAVITY_KEY, None) is not None:
+            _write_json_with_backup(ANTIGRAVITY_HOOKS_PATH, data)
+            print("Removed canopy hooks from Antigravity config")

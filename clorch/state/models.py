@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shlex
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,6 +85,28 @@ class AgentState:
     # Set by the dashboard (not persisted): stuck/loop flag and original project name
     flag: str = ""
     orig_name: str = ""
+    # Which CLI produced this session: "claude" | "copilot" | "antigravity"
+    agent: str = "claude"
+
+    @property
+    def resume_command(self) -> str | None:
+        """Shell command that resumes this session, or None if it can't be resumed by id."""
+        if self.agent == "copilot":
+            return f"copilot --resume={self.session_id}"
+        if self.agent == "antigravity":
+            # App/IDE conversations live in ~/.gemini/antigravity, not the CLI's default dir.
+            agy = shutil.which("agy") or str(Path.home() / ".gemini" / "bin" / "agy")
+            return f"{shlex.quote(agy)} --app_data_dir=antigravity --conversation {self.session_id}"
+        return f"claude --resume {self.session_id}"
+
+    @property
+    def compact_command(self) -> str:
+        """Slash command that compacts the context. Claude Code, Copilot CLI and agy all use /compact."""
+        return "/compact"
+
+    @property
+    def agent_label(self) -> str:
+        return {"copilot": "COPILOT", "antigravity": "AGY"}.get(self.agent, "")
 
     @property
     def subagent_count(self) -> int:
@@ -189,6 +213,7 @@ class AgentState:
             tmux_window_index=data.get("tmux_window_index", ""),
             term_program=data.get("term_program", ""),
             tool_request_summary=data.get("tool_request_summary"),
+            agent=data.get("agent") or "claude",
         )
 
 

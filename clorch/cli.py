@@ -127,18 +127,39 @@ def _cmd_list(args: argparse.Namespace) -> None:
             )
 
 
+_ALL_AGENTS = ("claude", "copilot", "antigravity")
+
+
+def _agents_from_args(args: argparse.Namespace) -> tuple[str, ...]:
+    """--agent may repeat; default is Claude only (unchanged behaviour)."""
+    chosen = getattr(args, "agent", None) or ["claude"]
+    if "all" in chosen:
+        return _ALL_AGENTS
+    return tuple(dict.fromkeys(chosen))
+
+
 def _cmd_init(args: argparse.Namespace) -> None:
     """Install Clorch hooks into Claude Code settings."""
-    from clorch.hooks.installer import install_hooks
+    from clorch.hooks.installer import install_extra_hooks, install_hooks
 
-    install_hooks(dry_run=args.dry_run)
+    agents = _agents_from_args(args)
+    if "claude" in agents:
+        install_hooks(dry_run=args.dry_run)
+    extra = tuple(a for a in agents if a != "claude")
+    if extra:
+        install_extra_hooks(extra, dry_run=args.dry_run)
 
 
 def _cmd_uninstall(args: argparse.Namespace) -> None:
     """Remove Clorch hooks from settings."""
-    from clorch.hooks.installer import uninstall_hooks
+    from clorch.hooks.installer import uninstall_extra_hooks, uninstall_hooks
 
-    uninstall_hooks()
+    agents = _agents_from_args(args)
+    if "claude" in agents:
+        uninstall_hooks()
+    extra = tuple(a for a in agents if a != "claude")
+    if extra:
+        uninstall_extra_hooks(extra)
 
 
 def _cmd_tmux_widget(args: argparse.Namespace) -> None:
@@ -196,10 +217,18 @@ def main() -> None:
         default=False,
         help="Print what would change without writing",
     )
+    p_init.add_argument(
+        "--agent", action="append", choices=[*_ALL_AGENTS, "all"],
+        help="Which CLI to install hooks for (repeatable; default: claude)",
+    )
     p_init.set_defaults(func=_cmd_init)
 
     # uninstall
     p_uninstall = subparsers.add_parser("uninstall", help="Remove hooks from settings")
+    p_uninstall.add_argument(
+        "--agent", action="append", choices=[*_ALL_AGENTS, "all"],
+        help="Which CLI to remove hooks for (repeatable; default: claude)",
+    )
     p_uninstall.set_defaults(func=_cmd_uninstall)
 
     # status (quick one-liner for scripts/tmux)

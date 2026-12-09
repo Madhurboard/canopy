@@ -26,8 +26,16 @@ _escape_applescript() {
 STATE_DIR="${CLORCH_STATE_DIR:-/tmp/clorch/state}"
 mkdir -p "$STATE_DIR"
 
-# Read JSON from stdin
-INPUT_JSON="$(cat)"
+# shellcheck source=_normalize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_normalize.sh"
+
+# Answer Antigravity (JSON on stdout) once we are done, whatever branch exits.
+trap 'rm -f "${TEMP_FILE:-}"; emit_agent_response "${CLORCH_EVENT:-}"' EXIT
+
+# Read JSON from stdin (normalised to Claude's shape for Copilot / Antigravity)
+RAW_INPUT="$(cat)"
+debug_trace "$RAW_INPUT"
+INPUT_JSON="$(normalize_input "$RAW_INPUT")"
 
 # Extract session_id — bail out if missing or invalid
 SESSION_ID="$(echo "$INPUT_JSON" | jq -r '.session_id // empty')"
@@ -66,6 +74,12 @@ if [[ -z "$EVENT" ]]; then
     fi
 fi
 
+# Antigravity reports tool failures via a non-empty "error" on PostToolUse.
+if [[ "$EVENT" == "PostToolUse" && "$AGENT" == "antigravity" ]]; then
+    if [[ -n "$(echo "$INPUT_JSON" | jq -r '.error // empty')" ]]; then
+        EVENT="PostToolUseFailure"
+    fi
+fi
 # Read existing state or initialize empty object
 if [[ -f "$STATE_FILE" ]]; then
     CURRENT_STATE="$(cat "$STATE_FILE")"
@@ -122,6 +136,7 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
     --arg cwd "${CWD_FROM_INPUT:-}" \
     --arg now "$NOW" \
     --argjson pid "$PPID" \
+    --arg agent "$AGENT" \
     --arg tmux_win "${TMUX_WINDOW:-}" \
     --arg tmux_pane "${TMUX_PANE:-}" \
     --arg tmux_sess "${TMUX_SESSION:-}" \
@@ -138,6 +153,7 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
     if .error_count == null then .error_count = 0 else . end |
     if .activity_history == null then .activity_history = [0,0,0,0,0,0,0,0,0,0] else . end |
     .pid = $pid |
+    .agent = $agent |
     if $tmux_win != "" then .tmux_window = $tmux_win else . end |
     if $tmux_pane != "" then .tmux_pane = $tmux_pane else . end |
     if $tmux_sess != "" then .tmux_session = $tmux_sess else . end |
@@ -151,7 +167,6 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
 
 # Temp file for atomic write
 TEMP_FILE="$(mktemp "${STATE_DIR}/.tmp.XXXXXX")"
-trap 'rm -f "$TEMP_FILE"' EXIT
 
 case "$EVENT" in
     SessionStart)
@@ -169,6 +184,7 @@ case "$EVENT" in
             --arg last_event "SessionStart" \
             --arg last_event_time "$NOW" \
             --argjson pid "$PPID" \
+            --arg agent "$AGENT" \
             --arg tmux_win "${TMUX_WINDOW:-}" \
             --arg tmux_pane "${TMUX_PANE:-}" \
             --arg tmux_sess "${TMUX_SESSION:-}" \
@@ -190,6 +206,7 @@ case "$EVENT" in
                 error_count: 0,
                 activity_history: [0,0,0,0,0,0,0,0,0,0],
                 pid: $pid,
+                agent: $agent,
                 tmux_window: $tmux_win,
                 tmux_pane: $tmux_pane,
                 tmux_session: $tmux_sess,
