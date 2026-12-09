@@ -39,6 +39,11 @@ from clorch.tui.widgets.settings_panel import SettingsPanel
 from clorch.tui.widgets.telemetry_panel import TelemetryPanel
 
 
+def workspace_exists_now() -> bool:
+    from clorch.features import workspace_exists
+    return workspace_exists()
+
+
 class PromptScreen(ModalScreen[str | None]):
     """Modal prompt that returns user input or None on escape."""
 
@@ -329,6 +334,8 @@ class OrchestratorApp(App):
     def __init__(self) -> None:
         super().__init__(ansi_color=True)
         self._manager = StateManager()
+        from clorch.registry import SessionRegistry
+        self._sessions = SessionRegistry()
         self._prev_states: dict[str, AgentStatus] = {}
         self._detail_visible = True
         self._detail_mode = "normal"  # "normal" | "expanded" | "hidden"
@@ -449,7 +456,9 @@ class OrchestratorApp(App):
 
         # Update session list (agents + inline action hints)
         table = self.query_one("#session-list", SessionList)
-        table.update_agents(agents)
+        self._sessions.remember(agents)
+        live_ids = {a.session_id for a in agents}
+        table.update_agents(agents + self._sessions.ended(live_ids))
         table.update_actions(self._action_items)
 
         # --- Event detection (BEFORE updating _prev_states and _prev_tool_counts) ---
@@ -1167,6 +1176,8 @@ class OrchestratorApp(App):
 
     def _type_into(self, agent: AgentState, text: str) -> str | None:
         """Type *text* + Enter into the agent's terminal. Returns how, or None."""
+        if agent.ended:
+            return None
         from clorch.tmux.session import TmuxSession
 
         from clorch.features import find_pane_id
@@ -1261,7 +1272,8 @@ class OrchestratorApp(App):
                 from clorch.features import focus_stage
                 focus_stage()
             self.notify(f"{name}: " + ("on the stage" if shown else "resumed in the workspace")
-                        + " (the old VS Code/Warp copy was closed; its 'exited 143' is expected)")
+                        + ("" if agent.ended else
+                           " (the old VS Code/Warp copy was closed; its 'exited 143' is expected)"))
         else:
             self.notify(f"Could not start {name} in the workspace", severity="error")
 
@@ -1348,6 +1360,10 @@ class OrchestratorApp(App):
             self.notify("No agent selected", severity="warning")
             return
         name = agent.project_name or agent.session_id[:12]
+        if agent.ended:
+            self._sessions.forget(agent.session_id)
+            self.notify(f"{name}: removed from the remembered sessions")
+            return
 
         def on_result(v: str | None) -> None:
             if (v or "").strip().lower() == "y":
@@ -1456,6 +1472,18 @@ class OrchestratorApp(App):
         from clorch.tmux.session import TmuxSession
 
         name = agent.project_name or agent.session_id[:12]
+
+        if agent.ended:
+            if not agent.resume_command:
+                self.notify(f"{name}: can't be resumed by id", severity="warning")
+                return
+            if not workspace_exists_now():
+                self.notify("Start the dashboard with `canopy` so sessions can open on the stage",
+                            severity="warning", timeout=8)
+                return
+            self._adopt_agent(agent, confirmed=True)
+            self._sessions.forget(agent.session_id)  # it is live again (under whatever id it gets)
+            return
 
         # Any agent living in a tmux pane (any session): put it on the stage.
         from clorch.features import find_pane_id, stage_pane, workspace_exists

@@ -207,6 +207,8 @@ def _agent_terminal_group(agent: AgentState) -> str:
     - If the agent has a ``tmux_window`` → group is ``"tmux"``.
     - Otherwise → normalized ``term_program`` label.
     """
+    if agent.ended:
+        return "ended"
     if agent.tmux_window:
         return "tmux"
     return normalize_term_program(agent.term_program)
@@ -218,6 +220,8 @@ def _group_sort_key(group: str, local_terminal: str) -> tuple[int, str]:
         return (0, group)
     if group == "tmux":
         return (1, group)
+    if group == "ended":
+        return (3, group)
     return (2, group)
 
 
@@ -349,6 +353,8 @@ class SessionRow(ListItem):
 
         symbol, label, _ = STATUS_DISPLAY[agent.status]
         status_color = _row_status_color(agent.status, selected)
+        if agent.ended:
+            symbol, label = "\u21bb  ", "END"
 
         # Animated symbol for WORKING: braille spinner (same width as ">>>")
         if agent.status == AgentStatus.WORKING:

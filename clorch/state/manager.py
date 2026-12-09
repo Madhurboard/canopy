@@ -188,7 +188,9 @@ class StateManager:
                     log.info("Removed stale state file %s (pid=%s)", path.name, agent.pid)
                 except OSError as exc:
                     log.warning("Could not remove %s: %s", path, exc)
-            elif agent.pid is not None:
+            elif agent.pid is not None and agent.agent == "claude":
+                # Copilot / Antigravity hooks run in a process shared by every session
+                # of the editor / app, so equal pids do not mean duplicates there.
                 pid_map.setdefault(agent.pid, []).append((path, agent))
 
         # Second pass: deduplicate by PID — keep the most active session.

@@ -126,6 +126,10 @@ Press `?` in the app for the full list. The essentials:
 | `~/.config/clorch/rules.yaml` | Auto-approve / deny rules (upstream feature) |
 | `~/.config/clorch/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
 
+## Sessions survive restarts
+
+Canopy remembers every session it has seen in `~/.config/clorch/sessions.json` (14 days; `CANOPY_REMEMBER_DAYS` to change). After you quit Canopy, restart tmux or reboot, sessions that are no longer running show up at the bottom as dim `↻ END` rows. Press `→` on one to resume it in the workspace (`claude --resume`, `copilot --resume`, or `agy --conversation`), and `K` to forget it.
+
 ## The workspace (one place for all sessions)
 
 Running `canopy` (outside tmux) creates and attaches a tmux session called `canopy`:

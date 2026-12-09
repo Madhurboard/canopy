@@ -87,6 +87,8 @@ class AgentState:
     orig_name: str = ""
     # Which CLI produced this session: "claude" | "copilot" | "antigravity"
     agent: str = "claude"
+    # Not running: remembered from an earlier run (see clorch.registry); resume with →
+    ended: bool = False
 
     @property
     def resume_command(self) -> str | None:
