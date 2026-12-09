@@ -53,9 +53,13 @@ NEW_STATUS=""
 MESSAGE_LOWER="$(echo "$MESSAGE" | tr '[:upper:]' '[:lower:]')"
 
 NTYPE="$(echo "$INPUT_JSON" | jq -r '.notification_type // empty')"
-if [[ "$NTYPE" == "permission_prompt" || "$MESSAGE_LOWER" == *"permission"* ]]; then
+# Only a real question (an elicitation dialog) or a permission prompt changes status.
+# Idle prompts ("Claude is waiting for your input") are NOT questions.
+if [[ "$NTYPE" == "idle_prompt" || "$MESSAGE_LOWER" == *"waiting for your input"* ]]; then
+    NEW_STATUS=""
+elif [[ "$NTYPE" == "permission_prompt" || "$MESSAGE_LOWER" == *"permission"* ]]; then
     NEW_STATUS="WAITING_PERMISSION"
-elif [[ "$NTYPE" == "elicitation_dialog" || "$MESSAGE_LOWER" == *"question"* || "$MESSAGE_LOWER" == *"input"* || "$MESSAGE_LOWER" == *"answer"* || "$MESSAGE_LOWER" == *"elicitation"* ]]; then
+elif [[ "$NTYPE" == "elicitation_dialog" ]]; then
     NEW_STATUS="WAITING_ANSWER"
 fi
 
@@ -103,7 +107,7 @@ if [[ -n "$NEW_STATUS" ]]; then
         .last_event = $last_event |
         .last_event_time = $last_event_time |
         .notification_message = $notification_message |
-        (if $status == "WAITING_ANSWER" then .question = {text: $notification_message, header: "", options: [], more: 0} else . end)
+        (if $status == "WAITING_ANSWER" and .question == null then .question = {text: $notification_message, header: "", options: [], more: 0} else . end)
         ' > "$TEMP_FILE"
 else
     echo "$CURRENT_STATE" | jq \

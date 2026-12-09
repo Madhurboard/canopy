@@ -316,27 +316,16 @@ case "$EVENT" in
         ;;
 
     Stop)
-        # Don't downgrade WAITING_ANSWER to IDLE — the Notification
-        # handler already set it and Stop fires right after (before the
-        # user types their answer).
-        # WAITING_PERMISSION is NOT preserved: permission requests block
-        # the turn, so by the time Stop fires the user has already
-        # approved or denied — the status should go back to IDLE.
-        CURRENT_STATUS="$(echo "$CURRENT_STATE" | jq -r '.status // "IDLE"')"
-        if [[ "$CURRENT_STATUS" == "WAITING_ANSWER" ]]; then
-            STOP_STATUS="$CURRENT_STATUS"
-        else
-            STOP_STATUS="IDLE"
-        fi
-
+        # Turn finished: agent is done/idle, so clear any stale question state.
         echo "$CURRENT_STATE" | jq \
-            --arg status "$STOP_STATUS" \
+            --arg status "IDLE" \
             --arg last_event "Stop" \
             --arg last_event_time "$NOW" \
             '
             .status = $status |
             .last_event = $last_event |
-            .last_event_time = $last_event_time
+            .last_event_time = $last_event_time |
+            .question = null
             ' > "$TEMP_FILE"
         mv "$TEMP_FILE" "$STATE_FILE"
         ;;

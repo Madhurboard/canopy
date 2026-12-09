@@ -1,4 +1,4 @@
-"""Question stack: every agent that is asking the human something, answerable in one place."""
+"""Question stack: bottom-docked overlay for agents actively asking the user."""
 from __future__ import annotations
 
 from typing import Callable
@@ -6,7 +6,6 @@ from typing import Callable
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
 from textual.events import Key
-from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Static
 
 from canopy.constants import AgentStatus
@@ -15,19 +14,37 @@ from canopy.state.models import AgentState
 # send(agent, text, enter) -> how it was delivered, or None if it could not be
 Sender = Callable[[AgentState, str, bool], "str | None"]
 
+_IDLE_MESSAGES = {
+    "claude is waiting for your input",
+    "waiting for your input",
+    "waiting for input",
+}
+
 
 def question_key(a: AgentState) -> str:
     q = a.question or {}
     return f"{a.session_id}|{q.get('text') or a.notification_message or ''}|{a.last_event_time}"
 
 
+def _raw_question_text(a: AgentState) -> str:
+    q = a.question or {}
+    return str(q.get("text") or a.notification_message or "").strip()
+
+
 def waiting_questions(agents: list[AgentState]) -> list[AgentState]:
-    return [a for a in agents if a.status == AgentStatus.WAITING_ANSWER and not a.ended]
+    out: list[AgentState] = []
+    for a in agents:
+        if a.status != AgentStatus.WAITING_ANSWER or a.ended:
+            continue
+        txt = _raw_question_text(a)
+        if not txt or txt.lower() in _IDLE_MESSAGES:
+            continue
+        out.append(a)
+    return out
 
 
 def _text(a: AgentState) -> str:
-    q = a.question or {}
-    return q.get("text") or a.notification_message or "(the agent is waiting for your input)"
+    return _raw_question_text(a) or "(the agent is waiting for your input)"
 
 
 class QuestionCard(Vertical):
@@ -40,93 +57,85 @@ class QuestionCard(Vertical):
         a, q = self.agent, self.agent.question or {}
         tag = {"copilot": "COPILOT", "antigravity": "AGY"}.get(a.agent, "CLAUDE")
         where = a.project_name or a.session_id[:12]
-        branch = f" · {a.git_branch}" if a.git_branch else ""
-        yield Static(f"[b]\\[{tag}] {where}[/b][dim]{branch}[/dim]", classes="qhead", markup=True)
-        yield Static(_text(a), classes="qtext", markup=False)
+        branch = f" \u00b7 {a.git_branch}" if a.git_branch else ""
+        yield Static(f"[b]\\[{tag}] {where}[/b][dim]{branch}[/dim]  {_text(a)[:400]}", classes="qtext", markup=True)
         opts = q.get("options") or []
         if opts:
-            yield Static("\n".join(f"  {i}. {o}" for i, o in enumerate(opts, 1)), classes="qopts", markup=False)
+            yield Static("   ".join(f"[b]{i}[/b] {o}" for i, o in enumerate(opts, 1)), classes="qopts", markup=True)
         more = q.get("more") or 0
+        hint = "number picks an option, or type an answer \u00b7 Enter sends" if opts else "type your answer \u00b7 Enter sends"
         if more:
-            yield Static(f"(+{more} more question(s) after this one)", classes="qmore", markup=False)
-        hint = "number picks an option, or type an answer · Enter sends" if opts else "type your answer · Enter sends"
+            hint += f"  (+{more} more after this)"
         yield Input(placeholder=hint, classes="qinput")
 
     def input(self) -> Input:
         return self.query_one(Input)
 
 
-class QuestionScreen(ModalScreen[None]):
+class QuestionDock(VerticalScroll):
+    """Bottom-docked stack of pending questions. Hidden when there are none."""
+
     DEFAULT_CSS = """
-    QuestionScreen { align: center middle; }
-    QuestionScreen > Vertical { width: 90%; max-width: 110; height: auto; max-height: 90%;
-        border: round $warning; padding: 1 2; background: $surface; }
-    QuestionScreen #q-title { text-style: bold; color: $warning; margin-bottom: 1; }
-    QuestionScreen #q-stack { height: auto; max-height: 100%; }
-    QuestionScreen .qcard { height: auto; border: round $primary 50%; padding: 0 1; margin-bottom: 1; }
-    QuestionScreen .qhead { margin-bottom: 0; }
-    QuestionScreen .qopts { color: $text-muted; }
-    QuestionScreen .qmore { color: $text-muted; }
-    QuestionScreen .qinput { margin-top: 0; }
-    QuestionScreen #q-hint { color: $text-muted; margin-top: 1; }
+    QuestionDock { display: none; height: auto; max-height: 45%; border-top: heavy $warning;
+        padding: 0 1; background: $surface; }
+    QuestionDock.-open { display: block; }
+    QuestionDock .qcard { height: auto; margin-bottom: 0; }
+    QuestionDock .qopts { color: $text-muted; }
+    QuestionDock .qinput { height: 3; }
     """
 
-    def __init__(self, send: Sender) -> None:
-        super().__init__()
+    def __init__(self, send: Sender, **kw) -> None:
+        super().__init__(**kw)
         self._send = send
         self._cards: dict[str, QuestionCard] = {}   # session_id -> card
         self._answered: set[str] = set()
-        self.seen: set[str] = set()                 # question keys that were shown
+        self._hidden: set[str] = set()              # keys dismissed with Esc
 
-    def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Label("", id="q-title")
-            yield VerticalScroll(id="q-stack")
-            yield Label("Tab/↓↑ next question · Esc hide (Q reopens)", id="q-hint")
+    def _refresh_title(self) -> None:
+        n = len(self._cards)
+        self.border_title = f"{n} question{'s' if n != 1 else ''} waiting \u2014 Esc hides \u00b7 Q reopens" if n else ""
+        self.set_class(bool(self._cards), "-open")
 
-    def on_mount(self) -> None:
-        self.sync(getattr(self.app, "_last_agents", []))
-
-    # -- keeping the stack in step with live state --------------------------------------------
     def sync(self, agents: list[AgentState]) -> None:
-        if not self.is_attached:
-            return
-        stack = self.query_one("#q-stack", VerticalScroll)
         live = {a.session_id: a for a in waiting_questions(agents)}
         for sid in list(self._cards):
             card = self._cards[sid]
             a = live.get(sid)
-            if a is None or question_key(a) != card.key:   # answered elsewhere / new question
+            if a is None or question_key(a) != card.key:
                 card.remove()
                 del self._cards[sid]
         newest: QuestionCard | None = None
         for sid, a in live.items():
             key = question_key(a)
-            if sid in self._cards or key in self._answered:
+            if sid in self._cards or key in self._answered or key in self._hidden:
                 continue
             card = QuestionCard(a, key)
             self._cards[sid] = card
-            self.seen.add(key)
-            stack.mount(card)
+            self.mount(card)
             newest = card
-        n = len(self._cards)
-        self.query_one("#q-title", Label).update(
-            f"{n} question{'s' if n != 1 else ''} waiting for you" if n else "No questions waiting")
-        if not self._cards and not newest:
-            self.dismiss(None)
-            return
+        self._refresh_title()
         if newest is not None:
-            focused = self.focused
+            focused = self.app.focused
             typing = isinstance(focused, Input) and bool(focused.value)
             if not typing:   # pull the cursor to the newest question unless you're mid-answer
                 self.call_after_refresh(self._focus_card, newest)
+        elif not self._cards and self.has_focus_within:
+            self.app.set_focus(None)
+
+    def reveal(self, agents: list[AgentState]) -> bool:
+        """Bring back questions hidden with Esc; returns False if nothing is waiting."""
+        self._hidden.clear()
+        self.sync(agents)
+        first = next(iter(self._cards.values()), None)
+        if first is not None:
+            self.call_after_refresh(self._focus_card, first)
+        return first is not None
 
     def _focus_card(self, card: QuestionCard) -> None:
         if card.is_attached:
             card.input().focus()
             card.scroll_visible()
 
-    # -- answering ---------------------------------------------------------------------------
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         card = next((c for c in self._cards.values() if c.input() is event.input), None)
@@ -139,22 +148,28 @@ class QuestionScreen(ModalScreen[None]):
         # Option pickers select on the digit alone; free text needs Enter.
         how = self._send(a, text, not (is_pick and a.agent == "claude"))
         if how is None:
-            self.app.notify(f"Couldn't type into {a.project_name or a.session_id[:12]} — "
+            self.app.notify(f"Couldn't type into {a.project_name or a.session_id[:12]} \u2014 "
                             "open its terminal and answer there", severity="warning")
             return
         self._answered.add(card.key)
         self._cards.pop(a.session_id, None)
-        nxt = next(iter(self._cards.values()), None)
         card.remove()
+        self._refresh_title()
+        nxt = next(iter(self._cards.values()), None)
         if nxt is not None:
             self.call_after_refresh(self._focus_card, nxt)
         else:
-            self.dismiss(None)
+            self.app.set_focus(None)
 
     def on_key(self, event: Key) -> None:
         if event.key == "escape":
-            self.dismiss(None)
+            self._hidden |= {c.key for c in self._cards.values()}
+            for c in self._cards.values():
+                c.remove()
+            self._cards.clear()
+            self._refresh_title()
+            self.app._restore_list_focus()
             event.stop()
         elif event.key in ("down", "up"):
-            (self.focus_next if event.key == "down" else self.focus_previous)()
+            (self.screen.focus_next if event.key == "down" else self.screen.focus_previous)()
             event.stop()

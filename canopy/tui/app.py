@@ -347,8 +347,6 @@ class OrchestratorApp(App):
         self._detail_mode = "normal"  # "normal" | "expanded" | "hidden"
         self._focused_action: ActionItem | None = None
         self._action_items: list[ActionItem] = []
-        self._q_seen: set[str] = set()
-        self._q_screen = None
         self._has_ever_approved: bool = False
         self._hint_shown: bool = False
         self._anim_frame: int = 0
@@ -377,6 +375,7 @@ class OrchestratorApp(App):
 
         vars_ = super().get_css_variables()
         vars_.update({
+            "cl-bg": THEME["bg"],
             "cl-border": THEME["border"],
             "cl-cyan": THEME["cyan"],
             "cl-accent": THEME["accent"],
@@ -405,6 +404,9 @@ class OrchestratorApp(App):
                 event_log = EventLog(id="event-log-panel")
                 event_log.border_title = "Events"
                 yield event_log
+        from canopy.tui.questions import QuestionDock
+
+        yield QuestionDock(self._type_into, id="question-dock")
         yield ContextFooter(id="context-footer")
 
     def on_mount(self) -> None:
@@ -593,37 +595,19 @@ class OrchestratorApp(App):
     # Question stack (agents asking the human something)
     # ------------------------------------------------------------------
 
+    def _restore_list_focus(self) -> None:
+        try:
+            self.query_one("#session-list", SessionList).focus()
+        except Exception:
+            pass
+
     def _open_questions(self, force: bool = False) -> None:
-        from canopy.tui.questions import QuestionScreen, waiting_questions
-
-        if isinstance(self.screen, QuestionScreen):
-            return
-        if not waiting_questions(self._last_agents):
-            if force:
-                self.notify("No agent is waiting on a question")
-            return
-        screen = QuestionScreen(self._type_into)
-        self._q_screen = screen
-        self.push_screen(screen, lambda _r: self._q_closed(screen))
-
-    def _q_closed(self, screen) -> None:
-        self._q_seen |= screen.seen
-        self._q_screen = None
+        dock = self.query_one("#question-dock")
+        if not dock.reveal(self._last_agents) and force:
+            self.notify("No agent is waiting on a question")
 
     def _sync_questions(self, agents: list[AgentState]) -> None:
-        """Pop the stack open (stealing focus) when an agent asks something new."""
-        from canopy.tui.questions import QuestionScreen, question_key, waiting_questions
-
-        waiting = waiting_questions(agents)
-        if isinstance(self.screen, QuestionScreen):
-            self.screen.sync(agents)
-            return
-        fresh = [a for a in waiting if question_key(a) not in self._q_seen]
-        # Only interrupt from the main screen: never yank focus out of another dialog.
-        if fresh and len(self.screen_stack) == 1:
-            self._open_questions()
-        elif not waiting:
-            self._q_seen.clear()
+        self.query_one("#question-dock").sync(agents)
 
     def _decorate_agents(self, agents: list[AgentState]) -> None:
         """Apply nicknames and run the stuck/loop detector."""
@@ -734,6 +718,8 @@ class OrchestratorApp(App):
 
     def on_key(self, event: Key) -> None:
         """Dynamic key dispatch: letters for actions, numbers for sessions."""
+        if isinstance(self.focused, Input):
+            return
         key = event.key
 
         # ! — toggle YOLO mode
