@@ -169,6 +169,13 @@ def _cmd_tmux_widget(args: argparse.Namespace) -> None:
     print(render_status_widget())
 
 
+def _cmd_doctor(args: argparse.Namespace) -> None:
+    """Check dependencies, hooks, and environment setup."""
+    from clorch.doctor import run_doctor
+
+    raise SystemExit(run_doctor())
+
+
 def _cmd_limits_setup(args: argparse.Namespace) -> None:
     """Wrap Claude Code's statusLine so plan rate limits reach the dashboard."""
     import json
@@ -255,6 +262,10 @@ def main() -> None:
     p_stage = subparsers.add_parser("stage", help="Control the workspace stage (used by key bindings)")
     p_stage.add_argument("action", choices=["next", "prev", "dash", "stage"])
     p_stage.set_defaults(func=_cmd_stage)
+
+    # doctor
+    p_doctor = subparsers.add_parser("doctor", help="Check dependencies, hooks, and setup")
+    p_doctor.set_defaults(func=_cmd_doctor)
 
     args = parser.parse_args()
 

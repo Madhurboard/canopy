@@ -1,3 +1,10 @@
-"""Clorch — dashboard for multiple Claude Code sessions."""
+"""Canopy — mission-control TUI for Claude Code, Copilot CLI, and Antigravity sessions."""
 
-__version__ = "0.2.0"
+from __future__ import annotations
+
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("canopy-tui")
+except PackageNotFoundError:
+    __version__ = "0.5.0"

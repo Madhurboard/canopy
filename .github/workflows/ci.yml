@@ -13,4 +13,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install .
       - run: canopy --help
-      - run: python -c "import clorch.tui.app, clorch.features, clorch.extras"
+      - run: canopy --version
+      - run: canopy doctor
+      - run: python -c "import clorch.tui.app, clorch.features, clorch.extras, clorch.doctor"

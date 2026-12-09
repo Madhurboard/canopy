@@ -51,3 +51,24 @@ debug_trace() {
         "$(date -u +%H:%M:%S)" "$AGENT" "${CLORCH_EVENT:-?}" "$$" "$PPID" "${1:0:400}" \
         >> "${HOME}/.local/share/clorch/debug.log" 2>/dev/null || true
 }
+
+# Copilot runs each hook through a short-lived `sh -c` wrapper, so $PPID is a process that
+# is gone seconds later (the dashboard would then treat the session as dead). Walk up to the
+# first ancestor that is not one of our own scripts or a plain shell: the real agent process.
+# Claude Code and Antigravity call the hook directly, so $PPID is already right for them.
+resolve_agent_pid() {
+    AGENT_PID="$PPID"
+    [[ "$AGENT" == "copilot" ]] || return 0
+    local pid="$PPID" cmd i
+    for i in 1 2 3 4 5 6 7 8; do
+        cmd="$(ps -p "$pid" -o command= 2>/dev/null)" || return 0
+        [[ -n "$cmd" ]] || return 0
+        if [[ "$cmd" != *clorch/hooks* && "$cmd" != *"CLORCH_AGENT="* \
+              && ! "$cmd" =~ ^(/[^ ]*/)?(sh|bash|zsh|dash)( |$) ]]; then
+            AGENT_PID="$pid"
+            return 0
+        fi
+        pid="$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ')"
+        [[ -n "$pid" && "$pid" -gt 1 ]] || return 0
+    done
+}

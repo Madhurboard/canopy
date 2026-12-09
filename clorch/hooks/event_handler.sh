@@ -36,6 +36,7 @@ trap 'rm -f "${TEMP_FILE:-}"; emit_agent_response "${CLORCH_EVENT:-}"' EXIT
 RAW_INPUT="$(cat)"
 debug_trace "$RAW_INPUT"
 INPUT_JSON="$(normalize_input "$RAW_INPUT")"
+resolve_agent_pid
 
 # Extract session_id — bail out if missing or invalid
 SESSION_ID="$(echo "$INPUT_JSON" | jq -r '.session_id // empty')"
@@ -98,7 +99,7 @@ CWD_FROM_INPUT="$(echo "$INPUT_JSON" | jq -r '.cwd // empty')"
 if [[ -z "${TERM_PROGRAM:-}" ]]; then
     if [[ -n "${VSCODE_PID:-}" || -n "${VSCODE_IPC_HOOK_CLI:-}" ]]; then
         TERM_PROGRAM="vscode"
-    elif ps -p "$PPID" -o command= 2>/dev/null | grep -q '\.vscode/extensions/'; then
+    elif ps -p "$AGENT_PID" -o command= 2>/dev/null | grep -q '\.vscode/extensions/'; then
         TERM_PROGRAM="vscode"
     fi
 fi
@@ -109,7 +110,7 @@ TMUX_WINDOW_INDEX=""
 # Detect tmux window AND pane ONLY if Claude Code's tty is actually inside a tmux pane.
 # Plain `tmux display-message` returns whatever the last client sees, which is
 # wrong when the agent runs in an iTerm tab while a tmux server is up.
-_CLAUDE_TTY="$(ps -p "$PPID" -o tty= 2>/dev/null | tr -d ' ')" || _CLAUDE_TTY=""
+_CLAUDE_TTY="$(ps -p "$AGENT_PID" -o tty= 2>/dev/null | tr -d ' ')" || _CLAUDE_TTY=""
 if [[ -n "$_CLAUDE_TTY" && "$_CLAUDE_TTY" != "??" ]]; then
     _TMUX_INFO="$(tmux list-panes -a -F '#{pane_tty}|||#{window_name}|||#{pane_index}|||#{session_name}|||#{window_index}' 2>/dev/null \
         | awk -v tty="/dev/$_CLAUDE_TTY" -F '\\|\\|\\|' '$1 == tty { print $2; print $3; print $4; print $5; exit }')" || true
@@ -135,7 +136,7 @@ CURRENT_STATE="$(echo "$CURRENT_STATE" | jq \
     --arg sid "$SESSION_ID" \
     --arg cwd "${CWD_FROM_INPUT:-}" \
     --arg now "$NOW" \
-    --argjson pid "$PPID" \
+    --argjson pid "$AGENT_PID" \
     --arg agent "$AGENT" \
     --arg tmux_win "${TMUX_WINDOW:-}" \
     --arg tmux_pane "${TMUX_PANE:-}" \
@@ -183,7 +184,7 @@ case "$EVENT" in
             --arg model "$MODEL" \
             --arg last_event "SessionStart" \
             --arg last_event_time "$NOW" \
-            --argjson pid "$PPID" \
+            --argjson pid "$AGENT_PID" \
             --arg agent "$AGENT" \
             --arg tmux_win "${TMUX_WINDOW:-}" \
             --arg tmux_pane "${TMUX_PANE:-}" \
