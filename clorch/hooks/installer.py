@@ -344,11 +344,15 @@ def _antigravity_hook_definition() -> dict:
 
 def _write_json_with_backup(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, indent=2) + "\n"
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        print(f"Unchanged: {path}")
+        return
     if path.is_file():
         backup = path.with_name(f"{path.name}.bak.{int(time.time())}")
         shutil.copy2(path, backup)
         print(f"Backup: {backup}")
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     print(f"Updated: {path}")
 
 

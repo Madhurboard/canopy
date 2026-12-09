@@ -11,10 +11,27 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["claude", "claude-code", "copilot", "antigravity", "dashboard", "tmux", "tui", "warp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+    "Topic :: Terminals",
+]
 dependencies = ["textual>=0.85.0", "pyyaml>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/Madhurboard/canopy"
+Repository = "https://github.com/Madhurboard/canopy"
+Issues = "https://github.com/Madhurboard/canopy/issues"
 Upstream = "https://github.com/androsovm/clorch"
 
 [project.scripts]
