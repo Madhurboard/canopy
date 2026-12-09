@@ -122,11 +122,13 @@ class Budgets:
 
 def tmux_preview(agent, lines: int = 8) -> str:
     """Last few non-empty lines of the agent's tmux pane ('' if not tmux)."""
-    if not agent.tmux_window:
-        return ""
-    sess = agent.tmux_session or ""
-    win = agent.tmux_window_index or agent.tmux_window
-    target = f"{sess}:{win}.{agent.tmux_pane or '0'}" if sess else f"{win}.{agent.tmux_pane or '0'}"
+    target = find_pane_id(agent)
+    if not target:
+        if not agent.tmux_window:
+            return ""
+        sess = agent.tmux_session or ""
+        win = agent.tmux_window_index or agent.tmux_window
+        target = f"{sess}:{win}.{agent.tmux_pane or '0'}" if sess else f"{win}.{agent.tmux_pane or '0'}"
     try:
         r = subprocess.run(["tmux", "capture-pane", "-p", "-t", target, "-S", "-40"],
                            capture_output=True, text=True, timeout=2)
@@ -136,3 +138,128 @@ def tmux_preview(agent, lines: int = 8) -> str:
         return ""
     rows = [ln.rstrip() for ln in r.stdout.splitlines() if ln.strip()]
     return "\n".join(rows[-lines:])
+
+
+# ---------------------------------------------------------------------------
+# Canopy workspace: one tmux session, dashboard on the left, "stage" on the right
+# ---------------------------------------------------------------------------
+import os
+import shutil
+import shlex
+
+WORKSPACE = os.environ.get("CANOPY_SESSION", "canopy")
+_PH_TEXT = ("printf '\\n  \\342\\226\\262 Canopy stage\\n\\n  Select an agent and press \\342\\206\\222 to show it here.\\n'; "
+            "exec tail -f /dev/null")
+
+
+def _tm(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=5)
+
+
+def workspace_exists() -> bool:
+    return bool(shutil.which("tmux")) and _tm("has-session", "-t", WORKSPACE).returncode == 0
+
+
+def _panes() -> list[dict]:
+    r = _tm("list-panes", "-a", "-F",
+            "#{pane_id}\t#{pane_tty}\t#{session_name}\t#{window_id}\t#{window_name}\t#{@canopy_ph}")
+    rows = []
+    for ln in r.stdout.splitlines():
+        p = ln.split("\t")
+        if len(p) == 6:
+            rows.append(dict(id=p[0], tty=p[1], session=p[2], win=p[3], wname=p[4], ph=p[5] == "1"))
+    return rows
+
+
+def find_pane_id(agent) -> str:
+    """tmux pane id (%N) of the pane running this agent's process ('' if none).
+
+    Resolved through the process's tty, so it stays correct after panes are swapped.
+    """
+    if not agent.pid or not shutil.which("tmux"):
+        return ""
+    try:
+        r = subprocess.run(["ps", "-p", str(agent.pid), "-o", "tty="],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    tty = r.stdout.strip()
+    if not tty or tty == "??":
+        return ""
+    tty = tty if tty.startswith("/dev/") else f"/dev/{tty}"
+    for p in _panes():
+        if p["tty"] == tty:
+            return p["id"]
+    return ""
+
+
+def pane_session(pane_id: str) -> str:
+    for p in _panes():
+        if p["id"] == pane_id:
+            return p["session"]
+    return ""
+
+
+def spawn_window(cwd: str, command: str) -> str:
+    """Start *command* in a new background window of the workspace. Returns pane id."""
+    name = (Path(cwd).name or "claude")[:20]
+    r = _tm("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{WORKSPACE}:", "-n", name,
+            "-c", cwd, command)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def stage_pane(target: str) -> bool:
+    """Show *target* pane in the stage slot next to the dashboard (no tab switching)."""
+    me = os.environ.get("TMUX_PANE", "")
+    panes = _panes()
+    mine = next((p for p in panes if p["id"] == me), None)
+    if not mine:
+        return False
+    win = mine["win"]
+    ph = next((p for p in panes if p["ph"]), None)
+    slot = next((p for p in panes if p["win"] == win and p["id"] != me), None)
+    if slot and slot["id"] == target:
+        return True
+    if slot is None:
+        if ph:
+            if _tm("join-pane", "-h", "-d", "-s", ph["id"], "-t", me, "-l", "58%").returncode != 0:
+                return False
+            slot = dict(ph, win=win)
+        else:
+            r = _tm("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", me, "-l", "58%", _PH_TEXT)
+            if r.returncode != 0:
+                return False
+            _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_ph", "1")
+            ph = dict(id=r.stdout.strip())
+            slot = dict(id=ph["id"], ph=True)
+    if ph and not slot.get("ph"):
+        _tm("swap-pane", "-d", "-s", slot["id"], "-t", ph["id"])  # unstage previous agent
+        slot = ph
+    if ph is None:  # no placeholder: swap straight
+        return _tm("swap-pane", "-d", "-s", target, "-t", slot["id"]).returncode == 0
+    return _tm("swap-pane", "-d", "-s", target, "-t", ph["id"]).returncode == 0
+
+
+def bootstrap_workspace(inner_cmd: str) -> None:
+    """Create (if needed) and attach the canopy workspace session. Does not return."""
+    if _tm("has-session", "-t", WORKSPACE).returncode != 0:
+        _tm("new-session", "-d", "-s", WORKSPACE, "-n", "dash", f"CANOPY_INNER=1 {inner_cmd}")
+        _tm("set-option", "-p", "-t", f"{WORKSPACE}:dash", "@canopy_dash", "1")
+        r = _tm("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", f"{WORKSPACE}:dash",
+                "-l", "58%", _PH_TEXT)
+        if r.returncode == 0:
+            _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_ph", "1")
+        for opt, val in (("mouse", "on"), ("status-style", "bg=default,fg=colour108"),
+                         ("set-titles", "on"), ("set-titles-string", "▲ canopy"),
+                         ("pane-border-style", "fg=colour65"), ("pane-active-border-style", "fg=colour179"),
+                         ("escape-time", "10")):
+            _tm("set-option", "-t", WORKSPACE, opt, val)
+    else:
+        # session exists: recreate the dashboard pane if it was quit
+        out = _tm("list-panes", "-t", f"{WORKSPACE}:dash", "-F", "#{@canopy_dash}").stdout
+        if "1" not in out.split():
+            r = _tm("split-window", "-h", "-b", "-d", "-P", "-F", "#{pane_id}", "-t", f"{WORKSPACE}:dash",
+                    "-l", "42%", f"CANOPY_INNER=1 {inner_cmd}")
+            if r.returncode == 0:
+                _tm("set-option", "-p", "-t", r.stdout.strip(), "@canopy_dash", "1")
+    os.execvp("tmux", ["tmux", "attach", "-t", WORKSPACE])

@@ -16,6 +16,17 @@ def _cmd_dash(args: argparse.Namespace) -> None:
     from clorch.tui.app import run_dashboard
 
     ensure_hooks_synced()
+
+    import os
+    import shlex
+    import shutil
+    import sys
+
+    if (not os.environ.get("TMUX") and not os.environ.get("CANOPY_INNER")
+            and not os.environ.get("CANOPY_NO_TMUX") and shutil.which("tmux")):
+        from clorch.features import bootstrap_workspace
+        exe = shutil.which("canopy") or shutil.which("clorch") or sys.argv[0]
+        bootstrap_workspace(shlex.quote(exe))  # attaches and never returns
     run_dashboard()
 
 

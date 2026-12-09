@@ -20,7 +20,8 @@ Canopy is a terminal UI that shows every running [Claude Code](https://docs.clau
 | **Context alerts** | `!` badge at 80% context, a toast and a macOS notification, and `C` sends `/compact`. |
 | **Stuck / loop detector** | `STUCK` (working but silent for 5 min) and `LOOP?` (repeated errors) badges with notifications. |
 | **Pings** | macOS notification when an agent *finishes* a long task or *needs you* (permission/answer). |
-| **Spawn** | `T` starts a new session in a new Warp tab; `B` creates a git worktree on a new branch and starts Claude there. Sessions run inside their own tmux session so they can be remote-controlled. |
+| **One-place workspace** | `canopy` opens a tmux workspace: the dashboard on the left and a **stage** on the right. Press `→` on any agent and it appears on the stage instantly (tmux `swap-pane`), with no tab or window juggling. |
+| **Spawn** | `T` starts a new session and `B` a git worktree + session, as new windows of the workspace (auto-shown on the stage). Outside the workspace they fall back to new Warp tabs. |
 | **Warp + VS Code agents** | Jump to Warp agents by tab, resume VS Code agents in a Warp tab, approve/deny and message agents in Warp (via keystrokes) or tmux (via `send-keys`). |
 | **Message agents** | `M` types a prompt into the selected agent without switching to it. |
 | **Live preview** | The detail panel shows the last lines of a tmux agent's terminal. |
@@ -84,7 +85,8 @@ Press `?` in the app for the full list. The essentials:
 | `→` | Jump to the agent's tab (tmux, Warp, iTerm, …) |
 | `y` / `n` / `Y` | Approve / deny / approve all permission requests |
 | `!` | YOLO mode (auto-approve) |
-| `T` | New session in a new Warp tab |
+| `→` | Show agent on the stage (workspace) / jump to its tab |
+| `T` | New session (workspace window, or Warp tab) |
 | `B` | New session on a fresh git worktree |
 | `M` | Message the selected agent |
 | `C` | Send `/compact` |
@@ -93,6 +95,7 @@ Press `?` in the app for the full list. The essentials:
 | `H` | Cost history |
 | `U` | Daily budget for the folder (`-` clears) |
 | `K` / `Z` | Kill / restart agent |
+| `O` | Open the agent's folder in VS Code (focuses the existing window on macOS) |
 | `d` | Toggle detail panel |
 | `q` | Quit |
 
@@ -108,9 +111,27 @@ Press `?` in the app for the full list. The essentials:
 | `~/.config/clorch/rules.yaml` | Auto-approve / deny rules (upstream feature) |
 | `~/.config/clorch/names.json`, `budgets.json`, `ledger.json`, `limits_history.json` | Canopy's own state (nicknames, budgets, cost history, limit samples) |
 
+## The workspace (one place for all sessions)
+
+Running `canopy` (outside tmux) creates and attaches a tmux session called `canopy`:
+
+```
+┌─────────────────────┬──────────────────────────────┐
+│  Canopy dashboard   │  stage: the selected agent   │
+│  (left)             │  (any session, live, typeable)│
+└─────────────────────┴──────────────────────────────┘
+  status bar: one tmux window per agent
+```
+
+- `→` swaps the selected agent's pane onto the stage. Click the right pane (mouse is on) to type to it.
+- `T` / `B` / `Z` start sessions as new windows of this workspace. Closing the VS Code copy and resuming the same session here is how you move a session in.
+- Quit the dashboard and run `canopy` again to get it back; agents keep running.
+- Set `CANOPY_NO_TMUX=1` to run the plain dashboard, `CANOPY_SESSION=name` to rename the session.
+- Panes are found by their terminal (tty), so everything keeps working after panes are swapped around.
+
 ## How agent control works
 
-- **tmux agents** are controlled with `tmux send-keys`: approvals, messages and `/compact` are sent silently. Sessions started with `T`/`B` run in their own tmux session (`cl-<folder>-<id>`), so they always support this.
+- **Workspace / tmux agents** are controlled with `tmux send-keys`: approvals, messages and `/compact` are sent silently. Sessions started with `T`/`B` run in their own tmux session (`cl-<folder>-<id>`), so they always support this.
 - **Warp agents (not in tmux)** are found by cycling tabs (`⌘1`…`⌘9`) and matching the tab title to the session's title in `~/.claude/projects/**/*.jsonl`, then typed into with System Events keystrokes. This briefly takes over your keyboard and needs Accessibility permission.
 - **VS Code agents** can't be driven directly, so Canopy resumes the same session (`claude --resume <id>`) in a new Warp tab.
 

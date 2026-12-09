@@ -177,7 +177,9 @@ class HelpScreen(ModalScreen[None]):
                      ("H", "Cost history (7 days, per project)"),
                      ("U", "Daily budget for this folder (- clears)"),
                      ("K", "Kill selected agent (confirm)"),
-                     ("Z", "Restart: kill + resume in a new tab")):
+                     ("Z", "Restart: kill + resume in the workspace"),
+                     ("O", "Open the agent's folder in VS Code"),
+                     ("\u2192", "Show agent on the stage (right pane)")):
             text.append(f"  [{k}]", style=f"bold {CYAN}")
             text.append(f"       {d}\n")
         text.append("  Pings: macOS notice when an agent finishes or needs you\n", style="dim")
@@ -290,6 +292,7 @@ class OrchestratorApp(App):
         self._last_agents: list[AgentState] = []
         self._warp_paste_hint = False
         from clorch.features import Budgets, Ledger, TransitionPinger
+        self._pending_stage: set[str] = set()
         self._pinger = TransitionPinger()
         self._ledger = Ledger()
         self._budgets = Budgets()
@@ -524,6 +527,13 @@ class OrchestratorApp(App):
             event_log.write_event(name, "\u26a0", f"{flag} {detail}", "red")
             self.notify(f"{name}: {flag} \u2014 {detail}", severity="error", timeout=10)
             mac_notify(f"Canopy \u2014 {name}", f"{flag}: {detail}", sound="Basso")
+        if self._pending_stage:
+            from clorch.features import find_pane_id, stage_pane
+            for a in agents:
+                pid = find_pane_id(a)
+                if pid and pid in self._pending_stage:
+                    self._pending_stage.discard(pid)
+                    stage_pane(pid)
         for agent, kind, detail in self._pinger.update(agents):
             name = agent.project_name or agent.session_id[:12]
             icon = "\u2714" if kind == "finished" else "\u270b"
@@ -673,6 +683,10 @@ class OrchestratorApp(App):
             return
         if key == "K":
             self._prompt_kill()
+            event.prevent_default()
+            return
+        if key == "O":
+            self._open_in_vscode()
             event.prevent_default()
             return
         if key == "Z":
@@ -874,6 +888,13 @@ class OrchestratorApp(App):
         # is inside a tmux pane (tmux_window is non-empty).  Without this
         # guard, cwd-based matching can send keystrokes to an unrelated
         # zsh pane that happens to share the same working directory.
+        from clorch.features import find_pane_id as _fpi
+        _pid = _fpi(agent)
+        if _pid:
+            import subprocess as _sp
+            if _sp.run(["tmux", "send-keys", "-t", _pid, "-l", key], capture_output=True).returncode == 0:
+                _sp.run(["tmux", "send-keys", "-t", _pid, "Enter"], capture_output=True)
+                return True
         if agent.tmux_window:
             tmux = TmuxSession(session_name=agent.tmux_session or None)
             if tmux.is_available() and tmux.exists():
@@ -938,6 +959,16 @@ class OrchestratorApp(App):
         return self._warp_launch(agent.cwd, f"claude --resume {agent.session_id}")
 
     def _warp_launch(self, cwd: str, command: str) -> bool:
+        from clorch.features import spawn_window, workspace_exists
+
+        self._spawned_ws = False
+        if workspace_exists():
+            pane = spawn_window(cwd, command)
+            if pane:
+                self._spawned_ws = True
+                self._pending_stage.add(pane)
+                self._warp_paste_hint = False
+                return True
         res = warp_run(cwd, command)
         self._warp_paste_hint = res == "paste"
         return res is not None
@@ -951,6 +982,9 @@ class OrchestratorApp(App):
         return agent.cwd if agent and agent.cwd else str(__import__("pathlib").Path.home())
 
     def _announce_warp(self, label: str) -> None:
+        if getattr(self, "_spawned_ws", False):
+            self.notify(f"{label}: started in the Canopy workspace \u2014 it will appear on the right")
+            return
         if self._warp_paste_hint:
             self._warp_paste_hint = False
             self.notify(f"{label}: new Warp tab opened \u2014 press \u2318V then Enter "
@@ -1016,7 +1050,11 @@ class OrchestratorApp(App):
         from clorch.terminal.warp import focus_tab_by_titles, session_title_candidates
 
         sess = agent.tmux_session or ""
-        if sess.startswith("cl-"):
+        from clorch.features import WORKSPACE, find_pane_id, pane_session
+        _p = find_pane_id(agent)
+        if _p and pane_session(_p) == WORKSPACE:
+            _sp.run(["tmux", "kill-pane", "-t", _p], capture_output=True)
+        elif sess.startswith("cl-"):
             # Make the Warp tab title exactly the tmux session name, then find it.
             _sp.run(["tmux", "set-option", "-t", sess, "set-titles", "on"], capture_output=True)
             _sp.run(["tmux", "set-option", "-t", sess, "set-titles-string", "#S"], capture_output=True)
@@ -1035,6 +1073,13 @@ class OrchestratorApp(App):
         """Type *text* + Enter into the agent's terminal. Returns how, or None."""
         from clorch.tmux.session import TmuxSession
 
+        from clorch.features import find_pane_id
+        pid = find_pane_id(agent)
+        if pid:
+            import subprocess as _sp
+            if _sp.run(["tmux", "send-keys", "-t", pid, "-l", text], capture_output=True).returncode == 0:
+                _sp.run(["tmux", "send-keys", "-t", pid, "Enter"], capture_output=True)
+                return "tmux"
         if agent.tmux_window:
             tmux = TmuxSession(session_name=agent.tmux_session or None)
             if tmux.is_available() and tmux.exists():
@@ -1056,6 +1101,16 @@ class OrchestratorApp(App):
                 if r.returncode == 0:
                     return "warp"
         return None
+
+    def _open_in_vscode(self) -> None:
+        import subprocess as _sp
+        agent = self.query_one("#session-list", SessionList).get_selected_agent()
+        if not agent or not agent.cwd:
+            self.notify("No agent selected", severity="warning")
+            return
+        r = _sp.run(["open", "-a", "Visual Studio Code", agent.cwd], capture_output=True)
+        self.notify(f"Opened {agent.cwd} in VS Code" if r.returncode == 0 else "Could not open VS Code",
+                    severity="information" if r.returncode == 0 else "error")
 
     def _prompt_message(self) -> None:
         agent = self.query_one("#session-list", SessionList).get_selected_agent()
@@ -1214,6 +1269,16 @@ class OrchestratorApp(App):
         from clorch.tmux.session import TmuxSession
 
         name = agent.project_name or agent.session_id[:12]
+
+        # Agents running in the Canopy workspace: show them on the stage, no tab juggling.
+        from clorch.features import WORKSPACE, find_pane_id, pane_session, stage_pane
+        pane = find_pane_id(agent)
+        if pane and pane_session(pane) == WORKSPACE:
+            if stage_pane(pane):
+                self.notify(f"{name} \u2192 stage (click the right pane to type)")
+            else:
+                self.notify("Run the dashboard via `canopy` to use the stage", severity="warning")
+            return
 
         # VS Code integrated-terminal agents can't be driven by tty/tmux, so
         # open a new Warp tab that resumes the exact same session instead.
