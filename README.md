@@ -1,8 +1,12 @@
 # ▲ Canopy
 
+[![CI](https://github.com/Madhurboard/canopy/actions/workflows/ci.yml/badge.svg)](https://github.com/Madhurboard/canopy/actions/workflows/ci.yml)
+
 **A transparent, forest-themed mission-control dashboard for all your Claude Code sessions.**
 
 Canopy is a terminal UI that shows every running [Claude Code](https://docs.claude.com/en/docs/claude-code) session in one place: what each agent is doing, what it costs, how full its context is, and what needs your attention. It is a fork of [clorch](https://github.com/androsovm/clorch) by michil (MIT) with a lot added on top, built for people who run many agents at once, especially from [Warp](https://www.warp.dev).
+
+![Canopy dashboard (demo data)](docs/screenshot.svg)
 
 > Status: personal project, alpha quality. macOS + Warp is the best-tested setup. The core dashboard and tmux features also work on Linux.
 

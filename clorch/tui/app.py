@@ -252,7 +252,7 @@ class OrchestratorApp(App):
     """Clorch TUI Dashboard."""
 
     CSS_PATH = "app.tcss"
-    TITLE = "Clorch"
+    TITLE = "Canopy"
 
     BINDINGS = [
         Binding("q", "quit", "Quit", show=False),
