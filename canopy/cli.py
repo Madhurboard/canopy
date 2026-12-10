@@ -288,6 +288,66 @@ def _cmd_close(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _cmd_run(args: argparse.Namespace) -> None:
+    from pathlib import Path
+    from canopy.collab import run_agent
+
+    if args.prompt_file:
+        try:
+            prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"cannot read prompt file {args.prompt_file}: {exc}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        prompt = args.prompt or ""
+
+    code, out = run_agent(
+        args.agent,
+        prompt,
+        directory=args.dir,
+        timeout=args.timeout,
+        model=args.model,
+        effort=args.effort,
+    )
+    print(out, file=sys.stderr if code == 1 else sys.stdout)
+    if code != 0:
+        sys.exit(code)
+
+
+def _cmd_models(args: argparse.Namespace) -> None:
+    import subprocess
+    from canopy.agents import agy_path, kind
+    from canopy.collab import kind_of
+
+    key = kind_of(args.agent)
+    if key == "antigravity":
+        agy = agy_path()
+        if not agy:
+            k = kind(key)
+            print(f"{k.label} is not installed ({k.install_hint})", file=sys.stderr)
+            sys.exit(1)
+        try:
+            r = subprocess.run([agy, "models"], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"failed to run {agy} models: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if r.stdout:
+            print(r.stdout, end="" if r.stdout.endswith("\n") else "\n")
+        if r.stderr:
+            print(r.stderr, end="" if r.stderr.endswith("\n") else "\n", file=sys.stderr)
+        if r.returncode != 0:
+            sys.exit(r.returncode)
+    elif key == "copilot":
+        print("copilot --model <name> accepts model names (for example: claude-sonnet-4, gpt-5).")
+        print("Run `copilot help` for details.")
+    elif key == "claude":
+        print("claude --model <name> accepts model aliases (sonnet, opus, haiku) or full model IDs.")
+        print("Run `claude --help` for details.")
+    else:
+        print(f"unknown agent '{args.agent}' (choose: claude, copilot, agy)", file=sys.stderr)
+        sys.exit(1)
+
+
 def _cmd_collab(args: argparse.Namespace) -> None:
     from canopy.collab import init_dir, init_global
 
@@ -310,6 +370,24 @@ def _cmd_preset(args: argparse.Namespace) -> None:
     print(msg)
     if not ok:
         sys.exit(1)
+
+
+def _cmd_copilot_token(args: argparse.Namespace) -> None:
+    import getpass
+    import os
+
+    from canopy.quota import COPILOT_TOKEN_FILE, fetch_copilot
+
+    token = getpass.getpass("GitHub token (input hidden): ").strip()
+    if not token:
+        print("No token entered; nothing saved.")
+        return
+    COPILOT_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(COPILOT_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+    res = fetch_copilot() or {}
+    print(f"Saved to {COPILOT_TOKEN_FILE}. Check: " + (res.get("hint") or "OK, quota readable."))
 
 
 def main() -> None:
@@ -396,6 +474,26 @@ def main() -> None:
     p_close.add_argument("--as", dest="as_kind", default=None)
     p_close.set_defaults(func=_cmd_close)
 
+    p_run = subparsers.add_parser("run", help="Run an agent in tmux and wait for its result")
+    p_run.add_argument("agent", help="claude | copilot | agy")
+    p_run_prompt = p_run.add_mutually_exclusive_group(required=True)
+    p_run_prompt.add_argument("--prompt", default=None, help="Task prompt for the agent")
+    p_run_prompt.add_argument("--prompt-file", default=None, help="File containing the task prompt")
+    p_run.add_argument("--dir", default=None, help="Target directory (default: cwd)")
+    p_run.add_argument("--timeout", type=float, default=600.0, help="Timeout in seconds (default: 600)")
+    p_run.add_argument("--model", default=None, help="Model name to pass to the agent")
+    p_run.add_argument(
+        "--effort",
+        default=None,
+        choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+        help="Effort level to pass to the agent",
+    )
+    p_run.set_defaults(func=_cmd_run)
+
+    p_models = subparsers.add_parser("models", help="Show available models for an agent")
+    p_models.add_argument("agent", help="claude | copilot | agy")
+    p_models.set_defaults(func=_cmd_models)
+
     p_collab = subparsers.add_parser(
         "collab", help="Tell agents in a directory how to message each other (CLAUDE.md/AGENTS.md/GEMINI.md)")
     p_collab.add_argument("directory", nargs="?", default=".")
@@ -420,6 +518,11 @@ def main() -> None:
     )
     p_limits.add_argument("--dry-run", action="store_true", default=False)
     p_limits.set_defaults(func=_cmd_limits_setup)
+
+    p_cptoken = subparsers.add_parser(
+        "copilot-token", help="Save a GitHub token so the dashboard can show Copilot quota",
+    )
+    p_cptoken.set_defaults(func=_cmd_copilot_token)
 
     p_stage = subparsers.add_parser("stage", help="Control the workspace stage (used by key bindings)")
     p_stage.add_argument("action", choices=["next", "prev", "dash", "stage"])

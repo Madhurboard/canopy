@@ -11,18 +11,22 @@ Fetching shells out or hits the network, so :class:`QuotaPoller` does it on a da
 thread and the UI only ever reads the cached result.
 
 Credentials: Antigravity needs none (``agy usage`` uses its own login). Copilot quota is
-only fetched when you opt in by setting ``CANOPY_COPILOT_TOKEN``; Canopy never goes
-looking for tokens in your keychain, ``gh`` or other tools' config files.
+only fetched when you opt in by setting ``CANOPY_COPILOT_TOKEN`` or by putting a token in
+``~/.config/canopy/copilot_token``; Canopy never goes looking for tokens in your keychain,
+``gh`` or other tools' config files.
 """
 from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 AGY_TTL = 60.0
 COPILOT_TTL = 300.0
@@ -106,24 +110,65 @@ def parse_copilot_user(data: dict) -> dict | None:
     }}
 
 
+COPILOT_TOKEN_FILE = Path.home() / ".config" / "canopy" / "copilot_token"
+COPILOT_HINT = "set CANOPY_COPILOT_TOKEN or ~/.config/canopy/copilot_token"
+
+
+def copilot_token() -> str | None:
+    """Token from the env var, else the explicit Canopy token file (the TUI often has no shell env)."""
+    token = os.environ.get("CANOPY_COPILOT_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        return COPILOT_TOKEN_FILE.read_text().strip() or None
+    except OSError:
+        return None
+
+
 def copilot_enabled() -> bool:
-    return bool(os.environ.get("CANOPY_COPILOT_TOKEN"))
+    return copilot_token() is not None
 
 
 def fetch_copilot() -> dict | None:
-    token = os.environ.get("CANOPY_COPILOT_TOKEN")
+    token = copilot_token()
     if not token:
-        return None
+        return {"hint": COPILOT_HINT}
+    url = "https://api.github.com/copilot_internal/user"
     req = urllib.request.Request(
-        "https://api.github.com/copilot_internal/user",
+        url,
         headers={"Authorization": f"token {token}", "Accept": "application/json",
                  "User-Agent": "canopy"},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            return parse_copilot_user(json.load(resp))
+            return parse_copilot_user(json.load(resp)) or {"hint": "no premium quota data"}
+    except urllib.error.HTTPError as e:
+        return {"hint": f"GitHub API HTTP {e.code} (check token)"}
+    except ssl.SSLError:
+        return _fetch_copilot_curl(url, token)
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLError):
+            return _fetch_copilot_curl(url, token)
+        return {"hint": "GitHub API unreachable"}
     except (OSError, ValueError):
-        return None
+        return {"hint": "GitHub API unreachable"}
+
+
+def _fetch_copilot_curl(url: str, token: str) -> dict | None:
+    """Python's CA bundle may lack a corporate proxy root; curl uses the system trust store."""
+    # config on stdin keeps the token out of the process list
+    cfg = (f'url = "{url}"\nheader = "Authorization: token {token}"\n'
+           'header = "Accept: application/json"\nheader = "User-Agent: canopy"\n'
+           'silent\nmax-time = 15\nwrite-out = "\\n%{http_code}"\n')
+    try:
+        r = subprocess.run(["curl", "-K", "-"], input=cfg, capture_output=True, text=True, timeout=20)
+        body, _, code = r.stdout.rpartition("\n")
+        if code != "200":
+            return {"hint": f"GitHub API HTTP {code} (check token)" if code.isdigit() and code != "000"
+                    else "GitHub API unreachable"}
+        return parse_copilot_user(json.loads(body)) or {"hint": "no premium quota data"}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"hint": "GitHub API unreachable"}
 
 
 # ------------------------------------------------------------------

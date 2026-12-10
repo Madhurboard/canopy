@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -2056,7 +2057,7 @@ class OrchestratorApp(App):
         out: dict = {}
         if "antigravity" in seen or agy_path():
             out["antigravity"] = self._quota_poller.get("antigravity")
-        if "copilot" in seen:
+        if "copilot" in seen or shutil.which("copilot"):
             out["copilot"] = self._quota_poller.get("copilot")
         return out
 

@@ -201,6 +201,14 @@ def _check_copilot() -> CheckResult:
     return CheckResult("OK", "Copilot CLI hooks", str(COPILOT_HOOKS_PATH))
 
 
+def _check_copilot_quota() -> CheckResult:
+    from canopy.quota import COPILOT_HINT, copilot_enabled
+
+    if copilot_enabled():
+        return CheckResult("OK", "Copilot quota", "token configured")
+    return CheckResult("INFO", "Copilot quota", "no token, header shows no quota", COPILOT_HINT)
+
+
 def _check_antigravity() -> CheckResult:
     agy_bin = shutil.which("agy") or (
         str(Path.home() / ".gemini" / "bin" / "agy")
@@ -257,6 +265,7 @@ def run_doctor() -> int:
         _check_hook_scripts(),
         *_check_claude(),
         _check_copilot(),
+        _check_copilot_quota(),
         _check_antigravity(),
         *_check_platform(),
     ]

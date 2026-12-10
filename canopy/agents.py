@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -47,11 +48,26 @@ def launch_command(key: str) -> str | None:
                 pass
         return None
     if key == "antigravity":
-        import shlex
         agy = agy_path()
         # Same data dir as the app/IDE, so the new conversation shows up there too.
         return f"{shlex.quote(agy)} --app_data_dir=antigravity" if agy else None
     return None
+
+
+def append_launch_flags(
+    cmd: str,
+    key: str,
+    model: str | None = None,
+    effort: str | None = None,
+) -> str:
+    """Append --model and --effort/--reasoning-effort flags to a base launch command."""
+    parts = [cmd]
+    if model:
+        parts.append(f"--model {shlex.quote(model)}")
+    if effort:
+        effort_flag = "--reasoning-effort" if key == "copilot" else "--effort"
+        parts.append(f"{effort_flag} {shlex.quote(effort)}")
+    return " ".join(parts)
 
 
 def kind(key: str) -> AgentKind:

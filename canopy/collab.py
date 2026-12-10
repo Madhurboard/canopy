@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 from canopy.config import STATE_DIR
@@ -396,6 +398,93 @@ def detect_conflicts(agents: list[AgentState]) -> set[str]:
     return conflicts
 
 
+def _trust_for_antigravity(directory: str) -> None:
+    """agy only trusts exact folders, so register this one before launching it there."""
+    path = Path.home() / ".gemini" / "antigravity" / "settings.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        trusted = data.setdefault("trustedWorkspaces", [])
+        if directory not in trusted:
+            trusted.append(directory)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except (OSError, ValueError, AttributeError):
+        pass  # agy will ask as usual
+
+
+def _spawn_tmux_pane(
+    agent_spec: str,
+    directory: str | None = None,
+    worktree: bool = False,
+    prompt: str | None = None,
+    as_kind: str | None = None,
+    oneshot: bool = False,
+    tag_sender: bool = True,
+    model: str | None = None,
+    effort: str | None = None,
+) -> tuple[bool, str, str, str, AgentState | None]:
+    """Spawn an agent in a tmux pane. Returns (ok, pane_id, target_dir, error, me)."""
+    import shlex
+    import shutil
+    from canopy.agents import append_launch_flags, kind, launch_command
+    from canopy.features import create_worktree_dir, spawn_window, workspace_exists
+
+    key = kind_of(agent_spec)
+    if key not in ("claude", "copilot", "antigravity"):
+        return False, "", "", f"unknown agent '{agent_spec}' (choose: claude, copilot, agy)", None
+
+    cmd = launch_command(key)
+    if not cmd:
+        k = kind(key)
+        return False, "", "", f"{k.label} is not installed ({k.install_hint})", None
+
+    agents = live_agents()
+    me = identify_self(agents, as_kind)
+    base_dir = os.path.realpath(directory or (me.cwd if me and me.cwd else os.getcwd()))
+    if not Path(base_dir).is_dir():
+        return False, "", "", f"not a directory: {base_dir}", me
+
+    target_dir = create_worktree_dir(base_dir, key) if worktree else base_dir
+    init_dir(target_dir)
+    if key == "antigravity":
+        _trust_for_antigravity(target_dir)
+
+    launch_cmd = append_launch_flags(cmd, key, model=model, effort=effort)
+    if prompt:
+        clean_prompt = " ".join(prompt.split())
+        if clean_prompt:
+            if oneshot:
+                clean_prompt += " When done and after sending your reply, run /exit to close this session."
+            if tag_sender and me:
+                who_tag = f"{me.agent}:{short(me)}@{me.project_name}"
+                tagged = f'[canopy msg from {who_tag}] (reply: canopy send {short(me)} "...") {clean_prompt}'
+            else:
+                tagged = clean_prompt
+            if key == "claude":
+                launch_cmd = f"{launch_cmd} {shlex.quote(tagged)}"
+            else:
+                launch_cmd = f"{launch_cmd} -i {shlex.quote(tagged)}"
+
+    env = {"CANOPY_PARENT_ID": me.session_id} if me else None
+    tmux_target = ""
+    if workspace_exists():
+        tmux_target = spawn_window(target_dir, launch_cmd, env=env)
+    elif shutil.which("tmux"):
+        sess = f"canopy-{key}-{os.getpid()}"
+        tm_args = ["tmux", "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", sess, "-c", target_dir]
+        if env and env.get("CANOPY_PARENT_ID"):
+            tm_args += ["-e", f"CANOPY_PARENT_ID={env['CANOPY_PARENT_ID']}"]
+        tm_args.append(launch_cmd)
+        r = subprocess.run(tm_args, capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            tmux_target = r.stdout.strip() or sess
+
+    if not tmux_target:
+        return False, "", target_dir, f"could not spawn {key} in tmux (is tmux installed?)", me
+
+    return True, tmux_target, target_dir, "", me
+
+
 def spawn_agent(
     agent_spec: str,
     directory: str | None = None,
@@ -405,64 +494,21 @@ def spawn_agent(
     oneshot: bool = False,
 ) -> tuple[bool, str]:
     """Spawn another agent (Claude, Copilot, or Antigravity) from any running agent or CLI."""
-    import shlex
-    import shutil
-    from canopy.agents import kind, launch_command
-    from canopy.features import create_worktree_dir, spawn_window, workspace_exists
+    from canopy.agents import kind
+
+    ok, tmux_target, target_dir, err, me = _spawn_tmux_pane(
+        agent_spec,
+        directory=directory,
+        worktree=worktree,
+        prompt=prompt,
+        as_kind=as_kind,
+        oneshot=oneshot,
+        tag_sender=True,
+    )
+    if not ok:
+        return False, err
 
     key = kind_of(agent_spec)
-    if key not in ("claude", "copilot", "antigravity"):
-        return False, f"unknown agent '{agent_spec}' (choose: claude, copilot, agy)"
-
-    cmd = launch_command(key)
-    if not cmd:
-        k = kind(key)
-        return False, f"{k.label} is not installed ({k.install_hint})"
-
-    agents = live_agents()
-    me = identify_self(agents, as_kind)
-    base_dir = os.path.realpath(directory or (me.cwd if me and me.cwd else os.getcwd()))
-    if not Path(base_dir).is_dir():
-        return False, f"not a directory: {base_dir}"
-
-    target_dir = create_worktree_dir(base_dir, key) if worktree else base_dir
-    init_dir(target_dir)
-
-    launch_cmd = cmd
-    if prompt:
-        clean_prompt = " ".join(prompt.split())
-        if clean_prompt:
-            if oneshot:
-                clean_prompt += " When done and after sending your reply, run /exit to close this session."
-            if me:
-                who_tag = f"{me.agent}:{short(me)}@{me.project_name}"
-                tagged = f'[canopy msg from {who_tag}] (reply: canopy send {short(me)} "...") {clean_prompt}'
-            else:
-                tagged = clean_prompt
-            if key == "claude":
-                launch_cmd = f"{cmd} {shlex.quote(tagged)}"
-            else:
-                launch_cmd = f"{cmd} -i {shlex.quote(tagged)}"
-
-    env = {"CANOPY_PARENT_ID": me.session_id} if me else None
-    pane = ""
-    tmux_target = ""
-    if workspace_exists():
-        pane = spawn_window(target_dir, launch_cmd, env=env)
-        tmux_target = pane
-    elif shutil.which("tmux"):
-        sess = f"canopy-{key}-{os.getpid()}"
-        tm_args = ["tmux", "new-session", "-d", "-s", sess, "-c", target_dir]
-        if env and env.get("CANOPY_PARENT_ID"):
-            tm_args += ["-e", f"CANOPY_PARENT_ID={env['CANOPY_PARENT_ID']}"]
-        tm_args.append(launch_cmd)
-        r = subprocess.run(tm_args, capture_output=True, text=True, timeout=5)
-        if r.returncode == 0:
-            tmux_target = sess
-
-    if not tmux_target:
-        return False, f"could not spawn {key} in tmux (is tmux installed?)"
-
     who = f"{me.agent}:{short(me)}" if me else "cli"
     log_message({
         "ts": time.time(),
@@ -475,6 +521,36 @@ def spawn_agent(
         "text": f"[spawned by {who}] {prompt or '(interactive)'}",
     })
     return True, f"spawned {kind(key).label} in {target_dir} (tmux: {tmux_target})"
+
+
+def _matching_pane_sessions(pane_id: str) -> list[str]:
+    """Return session IDs whose tmux pane matches *pane_id*."""
+    from canopy.features import find_pane_id
+
+    mgr = StateManager()
+    matched: list[str] = []
+    for agent in mgr.scan():
+        if agent.tmux_pane == pane_id or (not pane_id.startswith("%") and agent.tmux_session == pane_id):
+            matched.append(agent.session_id)
+        elif find_pane_id(agent) == pane_id:
+            matched.append(agent.session_id)
+    return matched
+
+
+def _remove_pane_state(pane_id: str) -> None:
+    """Remove any Canopy state files associated with *pane_id*."""
+    mgr = StateManager()
+    for sid in _matching_pane_sessions(pane_id):
+        mgr.remove_session(sid)
+
+
+def _close_pane_and_state(pane_id: str) -> None:
+    """Kill *pane_id* in tmux and remove its Canopy state file(s)."""
+    sids = _matching_pane_sessions(pane_id)
+    subprocess.run(["tmux", "kill-pane", "-t", pane_id], capture_output=True, timeout=5)
+    mgr = StateManager()
+    for sid in sids:
+        mgr.remove_session(sid)
 
 
 def close_agent(spec: str, force: bool = False, as_kind: str | None = None) -> tuple[bool, str]:
@@ -500,10 +576,153 @@ def close_agent(spec: str, force: bool = False, as_kind: str | None = None) -> t
 
     pane = find_pane_id(target)
     if pane:
-        subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True, timeout=5)
+        _close_pane_and_state(pane)
         StateManager().remove_session(target.session_id)
         return True, f"closed tmux pane for {target.agent}:{short(target)}"
     return False, f"could not reach {target.agent}:{short(target)} in tmux (pass --force to remove state)"
+
+
+_BLOCKED_PROMPT_PATTERNS = (
+    re.compile(r"do you trust the files in this folder\?", re.I),
+    re.compile(r"is this a project you created or one you trust\?", re.I),
+    re.compile(r"yes,\s*i trust this folder", re.I),
+    re.compile(r"confirm folder trust", re.I),
+    re.compile(r"trust this (?:folder|workspace)", re.I),
+    re.compile(r"do you want to proceed\?", re.I),
+    re.compile(r"do you want to (?:run this command|make this edit|create)\b", re.I),
+    re.compile(r"allow this tool\?", re.I),
+    re.compile(r"allow execution of\b", re.I),
+    re.compile(r"yes,\s*and don't ask again", re.I),
+    re.compile(r"yes,\s*and remember this folder", re.I),
+    re.compile(r"yes,\s*allow (?:once|always)", re.I),
+    re.compile(r"waiting for user confirmation", re.I),
+)
+
+
+def _capture_pane_lines(pane_id: str, limit: int = 15) -> tuple[bool, list[str]]:
+    """Return ``(pane_exists, last_non_blank_lines)`` for *pane_id*."""
+    try:
+        r = subprocess.run(
+            ["tmux", "capture-pane", "-p", "-t", pane_id, "-S", "-40"],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, []
+    if r.returncode != 0:
+        return False, []
+    rows = [ln.rstrip() for ln in r.stdout.splitlines() if ln.strip()]
+    return True, rows[-limit:]
+
+
+def _is_blocked_prompt(lines: list[str]) -> bool:
+    """Return True if the bottom of the pane shows a trust or approval UI prompt."""
+    if not lines:
+        return False
+    tail_text = "\n".join(lines[-12:])
+    return any(pat.search(tail_text) for pat in _BLOCKED_PROMPT_PATTERNS)
+
+
+def _format_pane_output(status: str, pane_id: str, lines: list[str]) -> str:
+    if lines:
+        return f"{status} {pane_id}\n" + "\n".join(lines)
+    return f"{status} {pane_id}"
+
+
+def run_agent(
+    agent_spec: str,
+    prompt: str,
+    directory: str | None = None,
+    timeout: float = 600.0,
+    as_kind: str | None = None,
+    poll_interval: float = 0.5,
+    stable_seconds: float = 3.0,
+    model: str | None = None,
+    effort: str | None = None,
+) -> tuple[int, str]:
+    """Spawn an agent in tmux, block for its result file, and return ``(exit_code, output)``."""
+    target_dir = os.path.realpath(directory or os.getcwd())
+    run_id = uuid.uuid4().hex[:8]
+    result_path = Path(target_dir) / f".canopy-result-{run_id}.txt"
+    full_prompt = (
+        f"{prompt.rstrip()} "
+        f"As your last step write a short final report to {result_path}. "
+        "Do not spawn other agents."
+    )
+
+    ok, pane_id, target_dir, err, me = _spawn_tmux_pane(
+        agent_spec,
+        directory=target_dir,
+        prompt=full_prompt,
+        as_kind=as_kind,
+        tag_sender=False,
+        model=model,
+        effort=effort,
+    )
+    if not ok:
+        return 1, err
+
+    key = kind_of(agent_spec)
+    who = f"{me.agent}:{short(me)}" if me else "cli"
+    log_message({
+        "ts": time.time(),
+        "from": me.agent if me else "cli",
+        "from_id": me.session_id if me else "",
+        "from_name": me.project_name if me else "",
+        "to": key,
+        "to_id": "",
+        "to_name": Path(target_dir).name,
+        "text": f"[run by {who}] {prompt}",
+    })
+
+    deadline = time.monotonic() + timeout
+    last_content: str | None = None
+    stable_since: float | None = None
+    last_lines: list[str] = []
+
+    while True:
+        now = time.monotonic()
+        if result_path.is_file():
+            try:
+                content = result_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                content = ""
+            if content.strip():
+                if content == last_content:
+                    if stable_since is not None and (now - stable_since) >= stable_seconds:
+                        result_path.unlink(missing_ok=True)
+                        _close_pane_and_state(pane_id)
+                        return 0, content[:4000]
+                else:
+                    last_content = content
+                    stable_since = now
+            else:
+                last_content = None
+                stable_since = None
+
+        alive, lines = _capture_pane_lines(pane_id, limit=15)
+        if lines:
+            last_lines = lines
+
+        if not alive:
+            if result_path.is_file():
+                try:
+                    content = result_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    content = ""
+                if content.strip():
+                    result_path.unlink(missing_ok=True)
+                    _remove_pane_state(pane_id)
+                    return 0, content[:4000]
+            _remove_pane_state(pane_id)
+            return 4, _format_pane_output("exited", pane_id, last_lines)
+
+        if _is_blocked_prompt(lines):
+            return 2, _format_pane_output("blocked", pane_id, lines)
+
+        if now >= deadline:
+            return 3, _format_pane_output("timeout", pane_id, last_lines)
+
+        time.sleep(min(poll_interval, max(0.01, deadline - now)))
 
 
 def who_lines() -> list[str]:

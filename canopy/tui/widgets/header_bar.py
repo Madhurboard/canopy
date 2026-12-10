@@ -84,7 +84,8 @@ class HeaderBar(Static):
                 text.append(f" resets {reset}", style="dim")
             shown = True
         if not shown:
-            text.append("\u2014", style=f"dim {GREY}")
+            hint = (data or {}).get("hint")
+            text.append(hint if hint else "\u2014", style=f"dim {GREY}")
 
     def _render_quota_lines(self, text: Text) -> None:
         windows = (("five_hour", "5h"), ("seven_day", "Week"))
